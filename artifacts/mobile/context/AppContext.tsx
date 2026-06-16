@@ -1,0 +1,134 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import React, { createContext, useContext, useState, useCallback } from "react";
+
+export interface DimAnalysis {
+  width: number;
+  height: number;
+  openingType: string;
+}
+
+export interface PriceBreakdown {
+  doorPrice: number;
+  motorPrice: number;
+  customizationPrice: number;
+  total: number;
+}
+
+export interface AppState {
+  originalImageUri: string | null;
+  originalImageBase64: string | null;
+  dimensions: DimAnalysis | null;
+  selectedDoor: string | null;
+  selectedColor: string;
+  selectedWindowStyle: string;
+  selectedMotor: string;
+  generatedImageBase64: string | null;
+  aiRecommendation: string | null;
+  matchScore: number;
+  estimatedPrice: PriceBreakdown | null;
+  quoteSubmitted: boolean;
+}
+
+interface AppContextValue extends AppState {
+  setOriginalImage: (uri: string, base64: string) => void;
+  setDimensions: (d: DimAnalysis) => void;
+  setSelectedDoor: (key: string) => void;
+  setSelectedColor: (c: string) => void;
+  setSelectedWindowStyle: (s: string) => void;
+  setSelectedMotor: (m: string) => void;
+  setGeneratedImage: (base64: string) => void;
+  setRecommendation: (text: string, score: number) => void;
+  setEstimatedPrice: (p: PriceBreakdown) => void;
+  setQuoteSubmitted: (v: boolean) => void;
+  resetFlow: () => void;
+}
+
+const initialState: AppState = {
+  originalImageUri: null,
+  originalImageBase64: null,
+  dimensions: null,
+  selectedDoor: null,
+  selectedColor: "أبيض",
+  selectedWindowStyle: "مسطر",
+  selectedMotor: "قياسي",
+  generatedImageBase64: null,
+  aiRecommendation: null,
+  matchScore: 0,
+  estimatedPrice: null,
+  quoteSubmitted: false,
+};
+
+const AppContext = createContext<AppContextValue>({} as AppContextValue);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<AppState>(initialState);
+
+  const setOriginalImage = useCallback((uri: string, base64: string) => {
+    setState((prev) => ({ ...prev, originalImageUri: uri, originalImageBase64: base64 }));
+  }, []);
+
+  const setDimensions = useCallback((d: DimAnalysis) => {
+    setState((prev) => ({ ...prev, dimensions: d }));
+  }, []);
+
+  const setSelectedDoor = useCallback((key: string) => {
+    setState((prev) => ({ ...prev, selectedDoor: key }));
+  }, []);
+
+  const setSelectedColor = useCallback((c: string) => {
+    setState((prev) => ({ ...prev, selectedColor: c }));
+  }, []);
+
+  const setSelectedWindowStyle = useCallback((s: string) => {
+    setState((prev) => ({ ...prev, selectedWindowStyle: s }));
+  }, []);
+
+  const setSelectedMotor = useCallback((m: string) => {
+    setState((prev) => ({ ...prev, selectedMotor: m }));
+  }, []);
+
+  const setGeneratedImage = useCallback((base64: string) => {
+    setState((prev) => ({ ...prev, generatedImageBase64: base64 }));
+  }, []);
+
+  const setRecommendation = useCallback((text: string, score: number) => {
+    setState((prev) => ({ ...prev, aiRecommendation: text, matchScore: score }));
+  }, []);
+
+  const setEstimatedPrice = useCallback((p: PriceBreakdown) => {
+    setState((prev) => ({ ...prev, estimatedPrice: p }));
+  }, []);
+
+  const setQuoteSubmitted = useCallback((v: boolean) => {
+    setState((prev) => ({ ...prev, quoteSubmitted: v }));
+  }, []);
+
+  const resetFlow = useCallback(() => {
+    setState(initialState);
+  }, []);
+
+  return (
+    <AppContext.Provider
+      value={{
+        ...state,
+        setOriginalImage,
+        setDimensions,
+        setSelectedDoor,
+        setSelectedColor,
+        setSelectedWindowStyle,
+        setSelectedMotor,
+        setGeneratedImage,
+        setRecommendation,
+        setEstimatedPrice,
+        setQuoteSubmitted,
+        resetFlow,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp() {
+  return useContext(AppContext);
+}

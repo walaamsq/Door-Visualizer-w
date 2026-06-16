@@ -1,0 +1,1 @@
+- [InSite Mobile App](insite-mobile.md) — Albarak automatic doors Arabic RTL app; Gemini AI via user's EXPO_PUBLIC_GEMINI_API_KEY; 9-screen wizard in app/(tabs)/ Stack; AsyncStorage persistence; no Firebase.
