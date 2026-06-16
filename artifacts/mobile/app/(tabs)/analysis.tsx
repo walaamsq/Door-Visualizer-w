@@ -36,6 +36,7 @@ export default function AnalysisScreen() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [editWidth, setEditWidth] = useState("");
   const [editHeight, setEditHeight] = useState("");
+  const [usedFallback, setUsedFallback] = useState(false);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -66,23 +67,12 @@ export default function AnalysisScreen() {
       });
       animateIn();
       setTimeout(() => setShowConfirmModal(true), 500);
-    } catch (err: any) {
-      Alert.alert(
-        "خطأ في التحليل",
-        err?.message?.includes("EXPO_PUBLIC_GEMINI_API_KEY")
-          ? "لم يتم إعداد مفتاح Gemini API. يرجى إضافة EXPO_PUBLIC_GEMINI_API_KEY في إعدادات المشروع."
-          : "حدث خطأ أثناء التحليل. سيتم استخدام أبعاد افتراضية.",
-        [
-          {
-            text: "حسناً",
-            onPress: () => {
-              setDimensions({ width: 3.0, height: 2.5, openingType: "باب كراج" });
-              animateIn();
-              setShowConfirmModal(true);
-            },
-          },
-        ]
-      );
+    } catch {
+      // Use default dimensions gracefully — no blocking alert
+      setUsedFallback(true);
+      setDimensions({ width: 3.0, height: 2.5, openingType: "باب كراج" });
+      animateIn();
+      setTimeout(() => setShowConfirmModal(true), 500);
     } finally {
       setAnalyzing(false);
     }
@@ -129,6 +119,16 @@ export default function AnalysisScreen() {
       <ProgressHeader step={2} title="تحليل العقار" />
 
       <ScrollView contentContainerStyle={styles.scroll}>
+        {/* Fallback banner */}
+        {usedFallback && (
+          <View style={[styles.fallbackBanner, { backgroundColor: `${colors.copper}15`, borderColor: `${colors.copper}40` }]}>
+            <Ionicons name="information-circle-outline" size={16} color={colors.copper} />
+            <Text style={[styles.fallbackText, { color: colors.copper }]}>
+              تم استخدام أبعاد افتراضية — أضف مفتاح Gemini API للتحليل الذكي
+            </Text>
+          </View>
+        )}
+
         {/* Property Image */}
         {originalImageUri && (
           <Animated.View style={{ opacity: fadeAnim }}>
@@ -347,6 +347,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
   },
+  fallbackBanner: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  fallbackText: { flex: 1, fontSize: 12, textAlign: "right", writingDirection: "rtl" },
   dimLabel: { fontSize: 12, writingDirection: "rtl" },
   dimValue: { fontSize: 26, fontWeight: "700" },
   typeRow: {
