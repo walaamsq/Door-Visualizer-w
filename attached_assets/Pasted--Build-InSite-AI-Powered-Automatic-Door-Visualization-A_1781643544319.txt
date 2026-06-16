@@ -1,0 +1,538 @@
+# Build InSite - AI-Powered Automatic Door Visualization App (Flutter + Firebase)
+
+You are a Senior Flutter Architect, Firebase Engineer, Computer Vision Engineer, and UX Designer.
+
+Build a complete hackathon-ready MOBILE APPLICATION called:
+
+# InSite
+
+Tagline (Arabic):
+
+عاين بابك قبل تركيبه
+
+The application is for Albarak Automatic Doors.
+
+IMPORTANT:
+
+This is a Flutter mobile application only.
+
+DO NOT build a website.
+
+DO NOT build a web dashboard.
+
+Use Flutter for Android and iOS only.
+
+The application language must be Arabic.
+
+The source code and comments may be written in English.
+
+---
+
+# Core Business Problem
+
+Customers struggle to imagine how an automatic garage door, sectional door, sliding gate, or panorama door will look on their actual property before purchasing.
+
+Sales teams spend significant time answering repetitive questions about:
+
+* Appearance
+* Size compatibility
+* Door type suitability
+* Color selection
+* Estimated cost
+
+The goal of InSite is to allow customers to:
+
+1. Upload a real photo of their property.
+2. Automatically detect the opening area.
+3. Estimate dimensions.
+4. Confirm dimensions with the customer.
+5. Generate realistic AI visualizations using actual Albarak door models.
+6. Receive AI recommendations.
+7. Request a quotation.
+
+---
+
+# Technology Stack
+
+Frontend
+
+* Flutter 3.x
+* Material 3
+* RTL Support
+* Provider
+
+Backend
+
+* Firebase Firestore
+* Firebase Storage
+
+AI
+
+* Gemini 2.5 Flash Vision
+* Gemini Image Generation
+
+---
+
+# IMPORTANT MVP STRATEGY
+
+Do NOT use AR.
+
+Do NOT use 3D rendering.
+
+Do NOT use complex CAD systems.
+
+Instead:
+
+Use Gemini Vision to analyze uploaded images.
+
+Use Gemini Image Generation to create realistic visualizations.
+
+This provides a much stronger demo experience while remaining achievable within a hackathon.
+
+---
+
+# Application Language
+
+Entire UI must be Arabic.
+
+Enable RTL globally.
+
+Use:
+
+Locale('ar')
+
+TextDirection.rtl
+
+All buttons, labels, forms, dialogs, and messages must be Arabic.
+
+---
+
+# Design Style
+
+Premium architecture-inspired design.
+
+Luxury home construction branding.
+
+Colors:
+
+Primary:
+#A67C52
+
+Background:
+#F8F7F4
+
+Dark:
+#1B1B1B
+
+Accent:
+#D8C3A5
+
+Use:
+
+* Elegant cards
+* Smooth animations
+* Premium typography
+* Modern spacing
+* High-end visual presentation
+
+The application should impress hackathon judges within 30 seconds.
+
+---
+
+# Screen 1 – Welcome
+
+Title:
+
+عاين بابك قبل تركيبه
+
+Subtitle:
+
+شاهد كيف سيبدو باب البراك الأوتوماتيكي على منزلك قبل اتخاذ قرار الشراء
+
+Button:
+
+ابدأ الآن
+
+Navigate to Upload Screen.
+
+---
+
+# Screen 2 – Upload Property Image
+
+Allow:
+
+* Camera capture
+* Gallery upload
+
+Display image preview.
+
+Upload original image to Firebase Storage.
+
+Create Firestore record:
+
+user_uploads
+
+Fields:
+
+imageUrl
+uploadDate
+
+Button:
+
+تحليل الصورة
+
+---
+
+# Screen 3 – AI Property Analysis
+
+Use Gemini Vision.
+
+Analyze uploaded property image.
+
+Gemini should identify:
+
+* Garage opening
+* Gate opening
+* Entrance opening
+* Door location
+
+Estimate:
+
+* Width
+* Height
+* Opening type
+
+Example response:
+
+العرض التقريبي:
+3.1 متر
+
+الارتفاع التقريبي:
+2.7 متر
+
+نوع الفتحة:
+باب كراج
+
+Display results inside a premium card.
+
+IMPORTANT:
+
+Ask customer for confirmation.
+
+Dialog:
+
+تم تقدير أبعاد الفتحة تلقائياً.
+
+العرض:
+3.1 متر
+
+الارتفاع:
+2.7 متر
+
+هل ترغب باعتماد هذه الأبعاد؟
+
+Buttons:
+
+اعتماد
+
+تعديل
+
+User may manually adjust dimensions.
+
+Store dimensions in Provider.
+
+---
+
+# Screen 4 – Door Type Selection
+
+Show actual Albarak product categories.
+
+Not generic doors.
+
+Categories:
+
+باب مقطعي أوتوماتيكي
+
+باب بانوراما
+
+بوابة سحابة أوتوماتيكية
+
+باب رول أوتوماتيكي
+
+Each card contains:
+
+* Product image
+* Description
+* Key features
+
+Store selected product.
+
+---
+
+# Screen 5 – AI Visualization Generation
+
+This is the main feature.
+
+Use Gemini Image Generation.
+
+Input:
+
+Original property image.
+
+Selected dimensions.
+
+Selected door type.
+
+Selected color.
+
+Selected style.
+
+Prompt Gemini:
+
+Generate a realistic architectural visualization.
+
+Keep the original property unchanged.
+
+Replace only the opening area with the selected Albarak automatic door.
+
+Maintain realistic lighting, shadows, proportions, and perspective.
+
+Output:
+
+Generated image.
+
+Store image in Firebase Storage.
+
+Display:
+
+Before / After slider.
+
+Allow user to compare.
+
+This should feel like a professional architectural preview.
+
+---
+
+# Screen 6 – Customization
+
+Allow:
+
+Colors:
+
+أسود
+
+أبيض
+
+رمادي
+
+خشبي
+
+بيج
+
+Allow:
+
+Window Style
+
+Modern
+
+Panorama Glass
+
+Solid
+
+Allow:
+
+Motor Type
+
+قياسي
+
+ذكي
+
+Update visualization request.
+
+Regenerate image using Gemini.
+
+---
+
+# Screen 7 – AI Recommendation
+
+Use Gemini.
+
+Provide:
+
+* Property type
+* Dimensions
+* Selected door
+
+Ask Gemini:
+
+Recommend the most suitable Albarak automatic door.
+
+Return response in Arabic.
+
+Example:
+
+نوصي بباب البانوراما الأوتوماتيكي بسبب اتساع الواجهة وملاءمته للطابع الحديث للمنزل، كما يوفر مظهراً فاخراً ويعزز الإضاءة الطبيعية.
+
+Display inside luxury recommendation card.
+
+Also display:
+
+Match Score
+
+Example:
+
+درجة التوافق:
+94%
+
+---
+
+# Screen 8 – Smart Price Estimation
+
+Generate estimated pricing based on:
+
+Door Type
+
+Dimensions
+
+Motor Type
+
+Customization
+
+Display:
+
+سعر الباب
+
+تكلفة المحرك
+
+تكلفة التخصيص
+
+الإجمالي التقريبي
+
+Show disclaimer:
+
+السعر تقديري وقد يختلف بعد المعاينة الفنية.
+
+---
+
+# Screen 9 – Quote Request
+
+Fields:
+
+الاسم
+
+رقم الجوال
+
+المدينة
+
+Button:
+
+طلب عرض سعر
+
+Store in Firestore:
+
+quote_requests
+
+Fields:
+
+name
+phone
+city
+doorType
+doorWidth
+doorHeight
+selectedColor
+estimatedPrice
+generatedImageUrl
+timestamp
+
+Show Success Dialog:
+
+تم إرسال طلبك بنجاح.
+
+سيتم التواصل معك من قبل فريق البراك خلال أقرب وقت.
+
+---
+
+# Firebase Collections
+
+user_uploads
+
+{
+imageUrl,
+uploadDate
+}
+
+generated_visualizations
+
+{
+originalImageUrl,
+generatedImageUrl,
+doorType,
+width,
+height,
+timestamp
+}
+
+quote_requests
+
+{
+name,
+phone,
+city,
+doorType,
+doorWidth,
+doorHeight,
+selectedColor,
+estimatedPrice,
+generatedImageUrl,
+timestamp
+}
+
+---
+
+# Required Packages
+
+provider
+
+firebase_core
+
+cloud_firestore
+
+firebase_storage
+
+image_picker
+
+google_generative_ai
+
+cached_network_image
+
+flutter_animate
+
+before_after
+
+---
+
+# Deliverables
+
+Generate the FULL Flutter project.
+
+Include:
+
+* pubspec.yaml
+* Complete folder structure
+* Firebase integration
+* Firestore services
+* Storage services
+* Gemini Vision integration
+* Gemini Image Generation integration
+* Provider state management
+* Arabic RTL support
+* Material 3 theme
+* All screens
+* Navigation flow
+* Reusable widgets
+* Clean architecture
+
+Generate production-quality Flutter code while keeping implementation realistic for a 2–3 day hackathon MVP.
+
+Build everything as a Flutter mobile application.

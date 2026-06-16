@@ -1,0 +1,26 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "lbrjJvovnFrEW_uCdNwxv"
+uri = "file://artifacts/mobile/assets/images/icon.png"
+type = "image"
+title = "insite app icon"
+
+[[generated]]
+id = "kP2ZX8koWBvfufd3rvowM"
+uri = "file://artifacts/mobile/assets/images/hero_door.png"
+type = "image"
+title = "villa garage door hero"
+
+[[generated]]
+id = "y1m4zDp2hYRC-4YvwOBdH"
+uri = "file://artifacts/mobile/assets/images/panorama_door.png"
+type = "image"
+title = "panorama door product"
+
+[[generated]]
+id = "3BTgij66tMntZhx8PJVSw"
+uri = "file://artifacts/mobile/assets/images/sectional_door.png"
+type = "image"
+title = "sectional door product"
