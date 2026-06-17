@@ -1,0 +1,104 @@
+There are still three important issues to fix:
+
+Selection Accuracy
+
+The generated result must strictly follow the user’s selections.
+
+If the user selects:
+
+Black color → the generated door must be black.
+A specific door model → the generated door must use that exact model.
+A specific texture or design → the generated door must match it exactly.
+
+The AI should not replace the selected color, style, or design with something different.
+
+Realism
+
+The generated preview still does not look like a real installed garage door.
+
+Please make it much more realistic by:
+
+Matching perspective automatically.
+Matching lighting and shadows.
+Matching the house environment.
+Blending edges naturally.
+Making the door appear physically installed in the garage opening.
+
+The result should look like an actual photo taken after installation, not a door image placed on top of a photo.
+
+Measurement Accuracy
+
+The garage opening detection and sizing need to be more accurate.
+
+Please:
+
+Improve Computer Vision detection of the garage opening.
+Detect the exact edges of the opening.
+Keep the door perfectly aligned with the detected frame.
+Allow precise manual adjustments when needed.
+Make resizing and positioning smoother and more accurate.
+
+The goal is to give customers a highly realistic preview that exactly matches their selected door, color, and dimensions.
+
+
+
+
+The garage door placement is much better now, but there are still two major issues:
+
+Door Adjustment Is Still Difficult
+    The resize and positioning controls are still not smooth enough.
+
+Please improve the interaction:
+
+Allow dragging the entire door with one finger.
+Allow resizing from any corner or side.
+Increase the touch area of all handles.
+Make movement much smoother and more precise.
+Add snap-to-center and snap-to-opening alignment.
+Add zoom while editing for precise placement.
+The user should be able to position the door perfectly in a few seconds.
+
+Realism Needs Significant Improvement
+
+The preview still looks like a door image pasted on top of the garage.
+
+I want it to look like a real installed garage door.
+
+Please improve:
+
+Perspective matching
+Lighting matching
+Shadow generation
+Edge blending
+Color matching
+Depth and realism
+
+The door should follow the angle of the garage opening automatically.
+
+Use Computer Vision to detect:
+
+left edge
+right edge
+top edge
+floor line
+
+Then warp the door to match the real opening perspective.
+
+The final result should look like an actual photo of a house with the selected garage door already installed, not a simple overlay image.
+
+Hackathon goal:
+When someone sees the preview, they should believe the door is actually part of the original photo.
+
+The garage door preview still needs improvement.
+
+The generated garage door must exactly match the user’s selected options (color, style, material, windows, design, etc.).
+If the user selects Black, the generated door must be Black, not beige or any other color.
+The preview should look like the garage door is actually installed on the house, not pasted as a flat overlay.
+Use Computer Vision to detect the garage opening accurately and fit the door perfectly inside the opening.
+Match the real perspective, lighting, shadows, reflections, and scale of the original photo.
+Improve realism significantly so the result looks like a real photo of an installed garage door.
+Increase image quality and resolution.
+Improve measurement accuracy and alignment with the garage opening.
+Make resizing and moving the measurement frame much smoother and more precise.
+Allow easy drag, resize, zoom, and snapping to edges.
+The final preview should help the customer confidently imagine the exact final result before purchase.

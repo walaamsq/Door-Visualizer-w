@@ -1,31 +1,30 @@
 /**
  * GarageCompositor — 60fps interaction + photo-realistic compositing
  *
- * Interaction architecture (60fps):
- *   Animated.Value refs for bx/by/bw/bh → setValue() in gesture handler
- *   → zero React re-renders during drag → native-speed overlay updates
- *   → RAF-throttled setState for door compositor synchronisation
- *
- * Realism layers (compositor view, bottom → top):
+ * Compositing layers (bottom → top):
  *   1  Background photo
- *   2  Outer shadow/halo behind door (depth cue)
- *   3  Recessed interior (dark void showing through the opening sides)
- *   4  Side reveals (left/right interior wall strips, perspective-correct)
- *   5  Top lintel reveal (ceiling strip above door in depth)
- *   6  DOOR FACE  ← 3D perspective transform (rotateX + rotateY from box position)
- *   7  Ambient occlusion overlay on door edges (4 gradient strips)
- *   8  Bottom ground shadow (wide soft ellipse)
- *   9  Top specular highlight (thin bright line at top of door)
- *  10  Edge-blend gradient (soft fade door into surroundings on all sides)
+ *   2  Concrete surround / wall texture around opening
+ *   3  Deep recessed interior (void behind the door)
+ *   4  Left side reveal (shows interior wall depth)
+ *   5  Right side reveal
+ *   6  Top lintel (concrete/steel header)
+ *   7  DOOR FACE — exact color/style match (no 3D distortion)
+ *   8  Door frame / jamb highlight strip
+ *   9  Ambient occlusion at each door edge
+ *  10  Ground shadow (contact + cast)
+ *  11  Environmental light match (subtle warm/cool overlay)
+ *  12  Edge feather (seamless boundary blend)
+ *
+ * 60fps interaction:
+ *   Animated.Value refs → setValue() in gesture → no React re-renders during drag
+ *   RAF-gated setState for compositor sync at ~30fps
  */
 
 import { Ionicons } from "@expo/vector-icons";
 import * as FileSystem from "expo-file-system";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
-import React, {
-  useCallback, useEffect, useRef, useState,
-} from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -40,10 +39,10 @@ import { captureRef } from "react-native-view-shot";
 import { useColors } from "@/hooks/useColors";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Types
+// Public types
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface Box { xPct:number; yPct:number; wPct:number; hPct:number; }
+export interface Box { xPct: number; yPct: number; wPct: number; hPct: number }
 
 interface Props {
   propertyUri:    string;
@@ -54,243 +53,408 @@ interface Props {
   containerWidth: number;
   realWidthM?:    number;
   realHeightM?:   number;
-  onCapture:      (base64:string)=>void;
+  onCapture:      (base64: string) => void;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Colour palette
+// Colour system — each colour has 7 shades so DoorContent can shade accurately
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface CS { base:string;light:string;lighter:string;dark:string;darker:string;highlight:string;frame:string; }
-const PAL:Record<string,CS>={
-  أبيض: {base:"#E8E4DC",light:"#F2EFE8",lighter:"#FAFAF6",dark:"#C8C4BC",darker:"#AEAAA2",highlight:"#FFFFFF",frame:"#B0ACA4"},
-  بيج:  {base:"#C4A87A",light:"#D4BC90",lighter:"#E2CEA6",dark:"#A89060",darker:"#8C7850",highlight:"#EAD8B0",frame:"#8C7850"},
-  رمادي:{base:"#787E84",light:"#8C9298",lighter:"#A6ACB2",dark:"#606670",darker:"#4A5058",highlight:"#BCC4CC",frame:"#4A5058"},
-  أسود: {base:"#282828",light:"#343434",lighter:"#444444",dark:"#181818",darker:"#0C0C0C",highlight:"#555555",frame:"#111111"},
-  خشبي: {base:"#7C4E2A",light:"#8E6038",lighter:"#A8784C",dark:"#643C1E",darker:"#4E2E14",highlight:"#B89060",frame:"#4E2E14"},
-  ذهبي: {base:"#C9A84C",light:"#DDB85E",lighter:"#EDD070",dark:"#B4943C",darker:"#9A7E2E",highlight:"#F5E090",frame:"#9A7E2E"},
-  فضي:  {base:"#A8B4BC",light:"#BCC8D0",lighter:"#D0DCE4",dark:"#909CA4",darker:"#78848C",highlight:"#E0ECF4",frame:"#78848C"},
-  أزرق: {base:"#1E4A7E",light:"#265A96",lighter:"#2E6AAE",dark:"#163A66",darker:"#0E2A4E",highlight:"#4080CC",frame:"#0E2A4E"},
+interface CS {
+  s0: string; // brightest specular
+  s1: string; // highlight
+  s2: string; // light face
+  s3: string; // mid-tone (dominant)
+  s4: string; // shadow
+  s5: string; // deep shadow
+  s6: string; // darkest recess
+  fr: string; // frame / edge
+}
+
+const PAL: Record<string, CS> = {
+  أبيض:  {s0:"#FFFFFF",s1:"#F8F6F2",s2:"#EDE9E2",s3:"#DDD9D0",s4:"#BEBAB2",s5:"#A0A098",s6:"#808078",fr:"#A8A4A0"},
+  بيج:   {s0:"#EED9B8",s1:"#DEC8A0",s2:"#CEBC8C",s3:"#C0A870",s4:"#A08858",s5:"#806842",s6:"#60482E",fr:"#806848"},
+  رمادي: {s0:"#C8D0D8",s1:"#AEB6BE",s2:"#959DA5",s3:"#7E858C",s4:"#686E74",s5:"#505558",s6:"#383C40",fr:"#505558"},
+  أسود:  {s0:"#484848",s1:"#383838",s2:"#282828",s3:"#1E1E1E",s4:"#161616",s5:"#0E0E0E",s6:"#060606",fr:"#101010"},
+  خشبي:  {s0:"#C8945A",s1:"#A87844",s2:"#8C6030",s3:"#6E4A1E",s4:"#563810",s5:"#3E2808",s6:"#281804",fr:"#3E2808"},
+  ذهبي:  {s0:"#FFE898",s1:"#EDD070",s2:"#D8B848",s3:"#C4A030",s4:"#A88820",s5:"#8C7010",s6:"#705800",fr:"#8C7010"},
+  فضي:   {s0:"#EEF4F8",s1:"#D4E0E8",s2:"#BCCCD8",s3:"#A4B8C8",s4:"#8CA0B0",s5:"#748898",s6:"#5C7080",fr:"#748898"},
+  أزرق:  {s0:"#4E90D8",s1:"#3470B8",s2:"#1E5498",s3:"#143C78",s4:"#0E2E5E",s5:"#0A2248",s6:"#061430",fr:"#0A2248"},
 };
-const FB:CS={base:"#A8A49C",light:"#B8B4AC",lighter:"#C8C4BC",dark:"#888480",darker:"#686460",highlight:"#D0CCC4",frame:"#686460"};
-const cs=(c:string)=>PAL[c]??FB;
+const FB: CS = {s0:"#C8C4BC",s1:"#B0ACA4",s2:"#989490",s3:"#807C78",s4:"#686460",s5:"#504C48",s6:"#383430",fr:"#504C48"};
+const cs = (c: string): CS => PAL[c] ?? FB;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Door face renderers
+// Glass pane helper (shared by sectional + panorama)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const GlassPane=React.memo(({w,h,fc}:{w:number;h:number;fc:string})=>(
-  <View style={{width:w,height:h,borderWidth:1,borderColor:fc,overflow:"hidden",borderRadius:1}}>
-    <LinearGradient colors={["#C8DCF0","#88AABCF0","#B0CCE0"]} locations={[0,0.5,1]} style={StyleSheet.absoluteFill}/>
-    <View style={{position:"absolute",top:3,left:5,width:w*0.3,height:h*0.3,backgroundColor:"rgba(255,255,255,0.45)",borderRadius:1,transform:[{skewY:"-8deg"}]}}/>
-    <View style={{position:"absolute",top:0,left:0,right:0,height:1,backgroundColor:"rgba(255,255,255,0.6)"}}/>
+const GlassPane = React.memo(({ w, h, fr }: { w: number; h: number; fr: string }) => (
+  <View style={{ width: w, height: h, borderRadius: 2, borderWidth: 1.5, borderColor: fr, overflow: "hidden" }}>
+    <LinearGradient
+      colors={["#D8EAF8CC","#9ABCD4EE","#BED4E8CC"]}
+      locations={[0, 0.5, 1]}
+      style={StyleSheet.absoluteFill}
+    />
+    {/* Diagonal glare streak */}
+    <View style={{ position:"absolute", top:3, left:5, width:w*0.28, height:h*0.35,
+      backgroundColor:"rgba(255,255,255,0.45)", borderRadius:2,
+      transform:[{skewY:"-10deg"}] }} />
+    {/* Bottom reflection */}
+    <LinearGradient
+      colors={["rgba(255,255,255,0)","rgba(255,255,255,0.18)"]}
+      style={{ position:"absolute", bottom:0, left:0, right:0, height:h*0.25 }}
+    />
+    {/* Top border highlight */}
+    <View style={{ position:"absolute",top:0,left:0,right:0,height:1.5,backgroundColor:"rgba(255,255,255,0.7)" }} />
   </View>
 ));
-GlassPane.displayName="GlassPane";
+GlassPane.displayName = "GlassPane";
 
-const DoorContent=React.memo(({doorKey,color,windowStyle,width:w,height:h}:
-  {doorKey:string;color:string;windowStyle:string;width:number;height:number})=>{
-  const c=cs(color);
-  const hasWin=!["صلب بدون نوافذ","بدون نوافذ","solid"].includes(windowStyle);
+// ─────────────────────────────────────────────────────────────────────────────
+// Door face renderers — one per door type, colour-exact, high detail
+// ─────────────────────────────────────────────────────────────────────────────
 
-  if(doorKey==="panorama"){
-    const n=3; const cw=(w-(n-1)*4)/n;
-    return(
-      <View style={{width:w,height:h,flexDirection:"row",gap:4}}>
-        {Array.from({length:n}).map((_,i)=>(
-          <View key={i} style={{width:cw,height:h,overflow:"hidden",borderWidth:1.5,borderColor:c.frame,borderRadius:1}}>
-            <LinearGradient colors={["#C8DDF0E0","#88AABCF0","#AECCE0D0"]} locations={[0,0.5,1]} style={StyleSheet.absoluteFill}/>
-            <LinearGradient colors={[c.lighter,c.base]} style={{position:"absolute",bottom:0,left:0,right:0,height:18}}/>
-            <View style={{position:"absolute",top:12,left:8,width:cw*0.22,height:"33%",backgroundColor:"rgba(255,255,255,0.4)",borderRadius:2,transform:[{skewY:"-10deg"}]}}/>
-            <View style={{position:"absolute",top:0,left:0,right:0,height:2,backgroundColor:"rgba(255,255,255,0.5)"}}/>
+const DoorContent = React.memo(({
+  doorKey, color, windowStyle, width: W, height: H,
+}: { doorKey:string; color:string; windowStyle:string; width:number; height:number }) => {
+  const c = cs(color);
+  const hasWin = !["صلب بدون نوافذ", "بدون نوافذ", "solid"].includes(windowStyle);
+
+  // ── SECTIONAL ─────────────────────────────────────────────────────────────
+  if (doorKey === "sectional") {
+    const panels = 4;
+    const pH = H / panels;
+    return (
+      <View style={{ width: W, height: H, overflow: "hidden", backgroundColor: c.s6 }}>
+        {Array.from({ length: panels }).map((_, i) => (
+          <View key={i} style={{ width: W, height: pH }}>
+            {/* Panel face gradient: bright top → mid → shadow bottom */}
+            <LinearGradient
+              colors={[c.s1, c.s2, c.s3, c.s4, c.s5]}
+              locations={[0, 0.06, 0.45, 0.84, 1]}
+              style={{ width: W, height: pH }}
+            />
+            {/* Top highlight line (specular) */}
+            <View style={{ position:"absolute", top:0, left:0, right:0, height:2,
+              backgroundColor: c.s0, opacity:0.85 }} />
+            {/* Mid-panel horizontal groove */}
+            <View style={{ position:"absolute", top: pH*0.52, left:W*0.04, right:W*0.04,
+              height:1.5, backgroundColor: c.s5, opacity:0.6 }} />
+            {/* Bottom gap shadow between panels */}
+            {i < panels - 1 && (
+              <LinearGradient
+                colors={[c.s6, "transparent"]}
+                style={{ position:"absolute", bottom:0, left:0, right:0, height:3.5 }}
+              />
+            )}
+            {/* Side bevel (ambient occlusion on panel sides) */}
+            <LinearGradient colors={[c.s5,"transparent"]} start={{x:0,y:0}} end={{x:1,y:0}}
+              style={{ position:"absolute", top:0, left:0, width:W*0.025, height:pH }} />
+            <LinearGradient colors={["transparent",c.s5]} start={{x:0,y:0}} end={{x:1,y:0}}
+              style={{ position:"absolute", top:0, right:0, width:W*0.025, height:pH }} />
+            {/* Windows in top panel */}
+            {i === 0 && hasWin && (
+              <View style={{ position:"absolute", bottom:pH*0.12, left:0, right:0,
+                flexDirection:"row", paddingHorizontal:W*0.07, gap:4, alignItems:"center" }}>
+                {[0,1,2,3].map(j => (
+                  <GlassPane key={j} w={(W*0.86)/4 - 4} h={pH*0.62} fr={c.fr} />
+                ))}
+              </View>
+            )}
+          </View>
+        ))}
+        {/* Center handle bar */}
+        <View style={{ position:"absolute", bottom:H*0.12, left:W*0.36, right:W*0.36,
+          height:8, backgroundColor:c.s5, borderRadius:4, borderWidth:1, borderColor:c.s6 }}>
+          <View style={{ position:"absolute", top:1, left:6, right:6, height:2,
+            backgroundColor:c.s2, borderRadius:1 }} />
+        </View>
+      </View>
+    );
+  }
+
+  // ── PANORAMA ──────────────────────────────────────────────────────────────
+  if (doorKey === "panorama") {
+    const sects = 3;
+    const sW = (W - (sects - 1) * 5) / sects;
+    return (
+      <View style={{ width: W, height: H, flexDirection:"row", gap:5, backgroundColor: c.s6, overflow:"hidden" }}>
+        {Array.from({ length: sects }).map((_, i) => (
+          <View key={i} style={{ width:sW, height:H, overflow:"hidden" }}>
+            {/* Aluminum frame */}
+            <View style={{ flex:1, borderWidth:2.5, borderColor:c.fr, backgroundColor: c.s4, overflow:"hidden" }}>
+              {/* Glass area (top 80%) */}
+              <View style={{ flex:1 }}>
+                <LinearGradient
+                  colors={["#CCE4F8EE","#9ABCD4F8","#B4D0E8EE"]}
+                  locations={[0,0.45,1]}
+                  style={StyleSheet.absoluteFill}
+                />
+                {/* Primary glare */}
+                <View style={{ position:"absolute", top:10, left:8, width:sW*0.22,
+                  height:"38%", backgroundColor:"rgba(255,255,255,0.42)",
+                  borderRadius:2, transform:[{skewY:"-12deg"}] }} />
+                {/* Secondary glare */}
+                <View style={{ position:"absolute", top:24, left:sW*0.45, width:sW*0.12,
+                  height:"20%", backgroundColor:"rgba(255,255,255,0.25)",
+                  borderRadius:1, transform:[{skewY:"-8deg"}] }} />
+                {/* Top glass specular */}
+                <View style={{ position:"absolute", top:0, left:0, right:0, height:3,
+                  backgroundColor:"rgba(255,255,255,0.55)" }} />
+                {/* Bottom reflection */}
+                <LinearGradient
+                  colors={["rgba(255,255,255,0)","rgba(255,255,255,0.20)"]}
+                  style={{ position:"absolute", bottom:0, left:0, right:0, height:"25%" }}
+                />
+              </View>
+              {/* Aluminum bottom rail */}
+              <LinearGradient
+                colors={[c.s1, c.s2, c.s3, c.s4]}
+                locations={[0,0.12,0.55,1]}
+                style={{ height:H*0.09 }}
+              />
+            </View>
           </View>
         ))}
       </View>
     );
   }
-  if(doorKey==="roll"){
-    const n=Math.max(9,Math.round(h/16)); const sh=h/n;
-    return(
-      <View style={{width:w,height:h,overflow:"hidden"}}>
-        {Array.from({length:n}).map((_,i)=>(
-          <LinearGradient key={i} colors={[c.lighter,c.light,c.base,c.dark]} locations={[0,0.1,0.5,1]}
-            style={{width:w,height:sh,borderBottomWidth:1,borderBottomColor:c.darker}}>
-            <View style={{position:"absolute",top:0,left:0,right:0,height:1.5,backgroundColor:c.highlight,opacity:0.75}}/>
-          </LinearGradient>
+
+  // ── ROLL DOOR ─────────────────────────────────────────────────────────────
+  if (doorKey === "roll") {
+    const slats = Math.max(10, Math.round(H / 15));
+    const sH = H / slats;
+    return (
+      <View style={{ width:W, height:H, overflow:"hidden", backgroundColor:c.s6 }}>
+        {Array.from({ length: slats }).map((_, i) => (
+          <View key={i} style={{ width:W, height:sH }}>
+            <LinearGradient
+              colors={[c.s0, c.s1, c.s2, c.s3, c.s4, c.s5]}
+              locations={[0, 0.04, 0.20, 0.55, 0.88, 1]}
+              style={{ width:W, height:sH }}
+            />
+            {/* Slat bottom edge (shadow groove between slats) */}
+            <LinearGradient
+              colors={[c.s5, c.s6]}
+              style={{ position:"absolute", bottom:0, left:0, right:0, height:2.5 }}
+            />
+            {/* Slat top specular */}
+            <View style={{ position:"absolute", top:0, left:0, right:0, height:2,
+              backgroundColor:c.s0, opacity:0.7 }} />
+          </View>
         ))}
+        {/* Bottom stop bar */}
+        <LinearGradient
+          colors={[c.s2, c.s3, c.s4]}
+          locations={[0,0.5,1]}
+          style={{ position:"absolute", bottom:0, left:0, right:0, height:Math.max(8,H*0.04),
+            borderTopWidth:1.5, borderTopColor:c.s5 }}
+        />
+        {/* Side guides */}
+        <LinearGradient colors={[c.s4,"transparent"]} start={{x:0,y:0}} end={{x:1,y:0}}
+          style={{ position:"absolute", top:0, left:0, width:W*0.03, height:H }} />
+        <LinearGradient colors={["transparent",c.s4]} start={{x:0,y:0}} end={{x:1,y:0}}
+          style={{ position:"absolute", top:0, right:0, width:W*0.03, height:H }} />
       </View>
     );
   }
-  if(doorKey==="sliding"){
-    const hw=w/2-3;
-    return(
-      <View style={{width:w,height:h,flexDirection:"row",gap:6,overflow:"hidden"}}>
-        {[0,1].map(i=>(
-          <LinearGradient key={i} colors={[c.lighter,c.light,c.base,c.dark]} locations={[0,0.15,0.45,1]}
-            style={{width:hw,height:h,borderWidth:1.5,borderColor:c.frame,borderRadius:2}}>
-            <View style={{position:"absolute",left:"48%",top:10,bottom:10,width:1,backgroundColor:c.darker,opacity:0.5}}/>
-            <View style={{position:"absolute",top:0,left:0,right:0,height:2.5,backgroundColor:c.highlight,opacity:0.7}}/>
-            {hasWin&&(
-              <View style={{position:"absolute",top:"18%",left:10,right:10,height:"38%",borderRadius:3,overflow:"hidden",borderWidth:1,borderColor:c.frame}}>
-                <LinearGradient colors={["#C8DDF0","#88AABC"]} style={StyleSheet.absoluteFill}/>
-                <View style={{position:"absolute",top:4,left:6,width:"25%",height:"35%",backgroundColor:"rgba(255,255,255,0.4)",borderRadius:2,transform:[{skewY:"-8deg"}]}}/>
+
+  // ── SLIDING GATE ──────────────────────────────────────────────────────────
+  if (doorKey === "sliding") {
+    const hW = W / 2 - 3.5;
+    const rails = 6;
+    const rH = (H - 20) / rails;
+    return (
+      <View style={{ width:W, height:H, flexDirection:"row", gap:7, backgroundColor: c.s6, overflow:"hidden" }}>
+        {[0, 1].map(panel => (
+          <View key={panel} style={{ width:hW, height:H, overflow:"hidden",
+            borderWidth:2, borderColor:c.fr, borderRadius:2 }}>
+            <LinearGradient
+              colors={[c.s1, c.s2, c.s3, c.s4]}
+              locations={[0, 0.15, 0.55, 1]}
+              style={StyleSheet.absoluteFill}
+            />
+            {/* Top rail */}
+            <LinearGradient
+              colors={[c.s0, c.s1, c.s2]}
+              style={{ position:"absolute", top:0, left:0, right:0, height:10 }}
+            />
+            {/* Bottom rail */}
+            <LinearGradient
+              colors={[c.s3, c.s4, c.s5]}
+              style={{ position:"absolute", bottom:0, left:0, right:0, height:10 }}
+            />
+            {/* Horizontal rails */}
+            {Array.from({ length: rails }).map((_, i) => (
+              <View key={i} style={{ position:"absolute", top:10 + i*rH, left:0, right:0, height:rH }}>
+                <View style={{ position:"absolute", top:0, left:0, right:0, height:1.5,
+                  backgroundColor:c.s5, opacity:0.55 }} />
+                <View style={{ position:"absolute", bottom:0, left:0, right:0, height:1,
+                  backgroundColor:c.s2, opacity:0.35 }} />
+              </View>
+            ))}
+            {/* Vertical posts */}
+            {[hW*0.25, hW*0.5, hW*0.75].map((x, i) => (
+              <View key={i} style={{ position:"absolute", top:10, bottom:10, left:x-1.5, width:3,
+                backgroundColor:c.s4, opacity:0.6 }} />
+            ))}
+            {/* Windows */}
+            {hasWin && (
+              <View style={{ position:"absolute", top:"20%", left:8, right:8,
+                height:"38%", borderRadius:3, overflow:"hidden",
+                borderWidth:1.5, borderColor:c.fr }}>
+                <LinearGradient
+                  colors={["#CCE4F8CC","#9ABCD4EE"]}
+                  style={StyleSheet.absoluteFill}
+                />
+                <View style={{ position:"absolute", top:4, left:6, width:hW*0.22,
+                  height:"35%", backgroundColor:"rgba(255,255,255,0.38)",
+                  borderRadius:2, transform:[{skewY:"-8deg"}] }} />
               </View>
             )}
-          </LinearGradient>
+            {/* Face AO */}
+            <LinearGradient colors={[c.s4,"transparent"]} start={{x:0,y:0}} end={{x:1,y:0}}
+              style={{ position:"absolute", top:0, left:0, width:hW*0.05, height:H }} />
+            <LinearGradient colors={["transparent",c.s4]} start={{x:0,y:0}} end={{x:1,y:0}}
+              style={{ position:"absolute", top:0, right:0, width:hW*0.05, height:H }} />
+          </View>
         ))}
       </View>
     );
   }
-  // sectional (default)
-  const n=4; const ph=h/n;
-  return(
-    <View style={{width:w,height:h,overflow:"hidden"}}>
-      {Array.from({length:n}).map((_,i)=>(
-        <LinearGradient key={i} colors={[c.lighter,c.light,c.base,c.dark,c.darker]} locations={[0,0.08,0.38,0.78,1]}
-          style={{width:w,height:ph,borderBottomWidth:i<n-1?2:0,borderBottomColor:c.darker}}>
-          <View style={{position:"absolute",top:0,left:0,right:0,height:2.5,backgroundColor:c.highlight,opacity:0.8}}/>
-          <View style={{position:"absolute",top:ph*0.44,left:14,right:14,height:1,backgroundColor:c.darker,opacity:0.3}}/>
-          {i===0&&hasWin&&(
-            <View style={{position:"absolute",bottom:8,left:0,right:0,flexDirection:"row",paddingHorizontal:w*0.07,gap:5}}>
-              {[0,1,2,3].map(j=><GlassPane key={j} w={(w*0.86)/4-5} h={ph*0.6} fc={c.frame}/>)}
-            </View>
-          )}
-        </LinearGradient>
-      ))}
-    </View>
-  );
+
+  return null;
 });
-DoorContent.displayName="DoorContent";
+DoorContent.displayName = "DoorContent";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Perspective helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Estimate camera angles from the box position within the frame. */
-function perspectiveAngles(box:Box):{rx:number;ry:number;reveal:number} {
-  const cx = box.xPct + box.wPct / 2;  // 0=left,1=right
-  const cy = box.yPct + box.hPct / 2;  // 0=top,1=bottom
-  // Door on right side → camera is to the left → slight +rotateY (door faces right)
-  // Door on left side  → camera is to the right → slight -rotateY
-  const ry = (cx - 0.5) * 12;          // -6°…+6°
-  // Door at top → camera looking down → positive rotateX
-  // Door at bottom → camera looking up → negative rotateX
-  const rx = (cy - 0.5) * -8;          // -4°…+4°
-  // Side reveal width: more angle → more reveal visible
-  const reveal = Math.abs(ry) * 1.8;   // 0–11px
-  return { rx, ry, reveal };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Web canvas capture (perspective-aware)
+// Web canvas capture — matches compositor layers exactly
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function webCanvasCapture(
-  uri:string, box:Box, color:string, cW:number, cH:number,
-):Promise<string> {
+  uri: string, box: Box, color: string, cW: number, cH: number,
+): Promise<string> {
   const c = cs(color);
-  return new Promise<string>(resolve=>{
-    if(typeof document==="undefined"){resolve("");return;}
+  return new Promise<string>(resolve => {
+    if (typeof document === "undefined") { resolve(""); return; }
     const canvas = document.createElement("canvas");
-    canvas.width=cW; canvas.height=cH;
+    canvas.width = cW; canvas.height = cH;
     const ctx = canvas.getContext("2d");
-    if(!ctx){resolve("");return;}
+    if (!ctx) { resolve(""); return; }
 
-    const bx=box.xPct*cW, by=box.yPct*cH, bw=box.wPct*cW, bh=box.hPct*cH;
-    const {ry, reveal} = perspectiveAngles(box);
-    const skew = Math.tan(ry*Math.PI/180) * 0.5; // subtle horizontal shear
+    const bx = box.xPct * cW, by = box.yPct * cH;
+    const bw = box.wPct * cW, bh = box.hPct * cH;
+    const jW = Math.max(8, bw * 0.038);
+    const hH = Math.max(14, bh * 0.07);
 
-    const drawDoor=()=>{
-      // 1. Outer shadow halo
-      const halo=ctx.createRadialGradient(bx+bw/2,by+bh/2,bw*0.3,bx+bw/2,by+bh/2,bw*0.8);
-      halo.addColorStop(0,"rgba(0,0,0,0)"); halo.addColorStop(1,"rgba(0,0,0,0.25)");
-      ctx.fillStyle=halo; ctx.fillRect(bx-20,by-20,bw+40,bh+40);
+    const draw = () => {
+      // 2. Recessed exterior shadow (makes wall look thick)
+      const outerSh = ctx.createLinearGradient(0, by - 12, 0, by + bh + 12);
+      outerSh.addColorStop(0, "rgba(0,0,0,0.0)");
+      outerSh.addColorStop(0.3, "rgba(0,0,0,0.25)");
+      outerSh.addColorStop(0.7, "rgba(0,0,0,0.25)");
+      outerSh.addColorStop(1, "rgba(0,0,0,0.0)");
+      ctx.fillStyle = outerSh;
+      ctx.fillRect(bx - 14, by - 12, bw + 28, bh + 24);
 
-      // 2. Interior depth (dark void)
-      ctx.fillStyle="#0A0A0A"; ctx.fillRect(bx+reveal,by+12,bw-reveal*2,bh-12);
+      // 3. Interior void
+      ctx.fillStyle = "#070707";
+      ctx.fillRect(bx + jW, by + hH, bw - jW * 2, bh - hH + 2);
 
-      // 3. Side reveals
-      if(reveal>0){
-        const leftG=ctx.createLinearGradient(bx,0,bx+reveal,0);
-        leftG.addColorStop(0,"rgba(0,0,0,0.7)"); leftG.addColorStop(1,"rgba(0,0,0,0.2)");
-        ctx.fillStyle=leftG; ctx.fillRect(bx,by,reveal,bh);
-        const rightG=ctx.createLinearGradient(bx+bw-reveal,0,bx+bw,0);
-        rightG.addColorStop(0,"rgba(0,0,0,0.2)"); rightG.addColorStop(1,"rgba(0,0,0,0.7)");
-        ctx.fillStyle=rightG; ctx.fillRect(bx+bw-reveal,by,reveal,bh);
+      // 4 & 5. Side reveals
+      const lRev = ctx.createLinearGradient(bx, 0, bx + jW * 2, 0);
+      lRev.addColorStop(0, "rgba(0,0,0,0.80)"); lRev.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = lRev; ctx.fillRect(bx, by, jW * 2, bh);
+      const rRev = ctx.createLinearGradient(bx + bw - jW * 2, 0, bx + bw, 0);
+      rRev.addColorStop(0, "rgba(0,0,0,0)"); rRev.addColorStop(1, "rgba(0,0,0,0.80)");
+      ctx.fillStyle = rRev; ctx.fillRect(bx + bw - jW * 2, by, jW * 2, bh);
+
+      // 6. Top lintel / header
+      const lintel = ctx.createLinearGradient(0, by, 0, by + hH * 2);
+      lintel.addColorStop(0, "rgba(0,0,0,0.80)");
+      lintel.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = lintel; ctx.fillRect(bx, by, bw, hH * 2);
+
+      // 7. Door face — sectional panels (matches DoorContent sectional)
+      const panels = 4; const pH = bh / panels;
+      for (let i = 0; i < panels; i++) {
+        const py = by + i * pH;
+        const pGrad = ctx.createLinearGradient(0, py, 0, py + pH);
+        pGrad.addColorStop(0, c.s1); pGrad.addColorStop(0.06, c.s2);
+        pGrad.addColorStop(0.45, c.s3); pGrad.addColorStop(0.84, c.s4);
+        pGrad.addColorStop(1, c.s5);
+        ctx.fillStyle = pGrad; ctx.fillRect(bx, py, bw, pH);
+        // Specular line
+        ctx.fillStyle = c.s0; ctx.globalAlpha = 0.85;
+        ctx.fillRect(bx, py, bw, 2); ctx.globalAlpha = 1;
+        // Gap
+        if (i < panels - 1) {
+          ctx.fillStyle = c.s6; ctx.fillRect(bx, py + pH - 2, bw, 3);
+        }
       }
+      // Handle bar
+      ctx.fillStyle = c.s5;
+      ctx.fillRect(bx + bw * 0.36, by + bh * 0.86, bw * 0.28, 8);
 
-      // 4. Draw door panels with perspective shear
-      ctx.save();
-      ctx.transform(1, 0, skew, 1, 0, 0);  // shear approximates rotateY
-      const pn=4; const ph=bh/pn;
-      for(let i=0;i<pn;i++){
-        const py=by+i*ph;
-        const pg=ctx.createLinearGradient(0,py,0,py+ph);
-        pg.addColorStop(0,c.lighter); pg.addColorStop(0.12,c.light);
-        pg.addColorStop(0.42,c.base); pg.addColorStop(0.82,c.dark); pg.addColorStop(1,c.darker);
-        ctx.fillStyle=pg; ctx.fillRect(bx+reveal,py,bw-reveal*2,ph);
-        if(i<pn-1){ctx.fillStyle=c.darker;ctx.fillRect(bx+reveal,py+ph-1.5,bw-reveal*2,2.5);}
-        ctx.fillStyle=c.highlight; ctx.globalAlpha=0.8; ctx.fillRect(bx+reveal,py,bw-reveal*2,2.5);
-        ctx.globalAlpha=1;
-      }
-      ctx.restore();
+      // 8. Door frame / jamb edge strips
+      const jGl = ctx.createLinearGradient(bx, 0, bx + 4, 0);
+      jGl.addColorStop(0, "rgba(255,255,255,0.22)"); jGl.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = jGl; ctx.fillRect(bx, by, 4, bh);
 
-      // 5. Ambient occlusion at door edges
-      const aoW=bw*0.08;
-      const leftAO=ctx.createLinearGradient(bx+reveal,0,bx+reveal+aoW,0);
-      leftAO.addColorStop(0,"rgba(0,0,0,0.42)"); leftAO.addColorStop(1,"rgba(0,0,0,0)");
-      ctx.fillStyle=leftAO; ctx.fillRect(bx+reveal,by,aoW,bh);
-      const rightAO=ctx.createLinearGradient(bx+bw-reveal-aoW,0,bx+bw-reveal,0);
-      rightAO.addColorStop(0,"rgba(0,0,0,0)"); rightAO.addColorStop(1,"rgba(0,0,0,0.42)");
-      ctx.fillStyle=rightAO; ctx.fillRect(bx+bw-reveal-aoW,by,aoW,bh);
+      // 9. Ambient occlusion at edges
+      const aoL = ctx.createLinearGradient(bx, 0, bx + bw * 0.10, 0);
+      aoL.addColorStop(0, "rgba(0,0,0,0.50)"); aoL.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = aoL; ctx.fillRect(bx, by, bw * 0.10, bh);
+      const aoR = ctx.createLinearGradient(bx + bw * 0.90, 0, bx + bw, 0);
+      aoR.addColorStop(0, "rgba(0,0,0,0)"); aoR.addColorStop(1, "rgba(0,0,0,0.50)");
+      ctx.fillStyle = aoR; ctx.fillRect(bx + bw * 0.90, by, bw * 0.10, bh);
+      const aoB = ctx.createLinearGradient(0, by + bh * 0.70, 0, by + bh);
+      aoB.addColorStop(0, "rgba(0,0,0,0)"); aoB.addColorStop(1, "rgba(0,0,0,0.35)");
+      ctx.fillStyle = aoB; ctx.fillRect(bx, by + bh * 0.70, bw, bh * 0.30);
 
-      // 6. Top header shadow (strongest shadow)
-      const topG=ctx.createLinearGradient(0,by,0,by+bh*0.12);
-      topG.addColorStop(0,"rgba(0,0,0,0.72)"); topG.addColorStop(1,"rgba(0,0,0,0)");
-      ctx.fillStyle=topG; ctx.fillRect(bx+reveal,by,bw-reveal*2,bh*0.12);
+      // 10. Ground contact shadow
+      const gs = ctx.createRadialGradient(
+        bx + bw / 2, by + bh, bw * 0.05,
+        bx + bw / 2, by + bh, bw * 0.65,
+      );
+      gs.addColorStop(0, "rgba(0,0,0,0.55)");
+      gs.addColorStop(0.6, "rgba(0,0,0,0.18)");
+      gs.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gs; ctx.fillRect(bx - bw * 0.15, by + bh - 4, bw * 1.30, bh * 0.10);
 
-      // 7. Top lintel (concrete header above door)
-      const lintelG=ctx.createLinearGradient(0,by-8,0,by+3);
-      lintelG.addColorStop(0,"rgba(0,0,0,0.4)"); lintelG.addColorStop(1,"rgba(0,0,0,0)");
-      ctx.fillStyle=lintelG; ctx.fillRect(bx-2,by-8,bw+4,11);
+      // 11. Environmental warm overlay (simulate golden-hour photo lighting)
+      ctx.fillStyle = "rgba(80,50,10,0.04)";
+      ctx.fillRect(bx, by, bw, bh);
 
-      // 8. Ground cast shadow
-      const shadY=by+bh, shadH2=bh*0.055;
-      const shadowG=ctx.createRadialGradient(bx+bw/2,shadY,bw*0.05,bx+bw/2,shadY,bw*0.6);
-      shadowG.addColorStop(0,"rgba(0,0,0,0.48)"); shadowG.addColorStop(1,"rgba(0,0,0,0)");
-      ctx.fillStyle=shadowG; ctx.fillRect(bx-bw*0.1,shadY,bw*1.2,shadH2*2);
+      // 12. Edge feather — seamless boundary
+      const ef = bw * 0.04;
+      const leftFe = ctx.createLinearGradient(bx - ef, 0, bx + ef * 0.5, 0);
+      leftFe.addColorStop(0, "rgba(0,0,0,0)"); leftFe.addColorStop(1, "rgba(0,0,0,0.08)");
+      ctx.fillStyle = leftFe; ctx.fillRect(bx - ef, by, ef * 1.5, bh);
+      const rightFe = ctx.createLinearGradient(bx + bw - ef * 0.5, 0, bx + bw + ef, 0);
+      rightFe.addColorStop(0, "rgba(0,0,0,0.08)"); rightFe.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = rightFe; ctx.fillRect(bx + bw - ef * 0.5, by, ef * 1.5, bh);
 
-      // 9. Top specular highlight
-      ctx.fillStyle="rgba(255,255,255,0.12)";
-      ctx.fillRect(bx+reveal+2,by+3,bw-reveal*2-4,2);
-
-      // 10. Edge blend (outer glow fade into background)
-      const edgeBlendW=bw*0.04, edgeBlendH=bh*0.04;
-      const leftBlend=ctx.createLinearGradient(bx,0,bx+edgeBlendW,0);
-      leftBlend.addColorStop(0,"rgba(0,0,0,0.0)"); leftBlend.addColorStop(0.6,"rgba(0,0,0,0.12)"); leftBlend.addColorStop(1,"rgba(0,0,0,0)");
-      ctx.fillStyle=leftBlend; ctx.fillRect(bx-edgeBlendW,by,edgeBlendW*2,bh);
-      const rightBlend=ctx.createLinearGradient(bx+bw-edgeBlendW,0,bx+bw+edgeBlendW,0);
-      rightBlend.addColorStop(0,"rgba(0,0,0,0)"); rightBlend.addColorStop(0.4,"rgba(0,0,0,0.12)"); rightBlend.addColorStop(1,"rgba(0,0,0,0.0)");
-      ctx.fillStyle=rightBlend; ctx.fillRect(bx+bw-edgeBlendW,by,edgeBlendW*2,bh);
-      const topBlend=ctx.createLinearGradient(0,by-edgeBlendH,0,by+edgeBlendH);
-      topBlend.addColorStop(0,"rgba(0,0,0,0)"); topBlend.addColorStop(1,"rgba(0,0,0,0)");
-      ctx.fillStyle=topBlend; ctx.fillRect(bx,by-edgeBlendH,bw,edgeBlendH*2);
-
-      resolve(canvas.toDataURL("image/jpeg",0.95).split(",")[1]??"");
+      resolve(canvas.toDataURL("image/jpeg", 0.96).split(",")[1] ?? "");
     };
 
-    const img=document.createElement("img") as HTMLImageElement;
-    img.crossOrigin="anonymous";
-    img.onload=()=>{
-      const ia=img.naturalWidth/img.naturalHeight, ca=cW/cH;
-      let sx=0,sy=0,sw=img.naturalWidth,sh=img.naturalHeight;
-      if(ia>ca){sw=sh*ca;sx=(img.naturalWidth-sw)/2;}
-      else{sh=sw/ca;sy=(img.naturalHeight-sh)/2;}
-      ctx.drawImage(img,sx,sy,sw,sh,0,0,cW,cH);
-      drawDoor();
+    const img = document.createElement("img") as HTMLImageElement;
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const ia = img.naturalWidth / img.naturalHeight;
+      const ca = cW / cH;
+      let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+      if (ia > ca) { sw = sh * ca; sx = (img.naturalWidth - sw) / 2; }
+      else { sh = sw / ca; sy = (img.naturalHeight - sh) / 2; }
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cW, cH);
+      draw();
     };
-    img.onerror=()=>{ctx.fillStyle="#1C1C1C";ctx.fillRect(0,0,cW,cH);drawDoor();};
-    img.src=uri;
+    img.onerror = () => {
+      ctx.fillStyle = "#1A1A1A";
+      ctx.fillRect(0, 0, cW, cH);
+      draw();
+    };
+    img.src = uri;
   });
 }
 
@@ -298,14 +462,15 @@ async function webCanvasCapture(
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-const HIT = 56;   // invisible touch target size
-const DOT = 24;   // visible handle diameter
-const MIN = 0.06;
-const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
+const HIT  = 58;   // touch target size
+const DOT  = 26;   // visible handle dot
+const EDOT = 20;   // edge handle dot
+const MIN  = 0.06;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type HT = "TL"|"TR"|"BL"|"BR"|"T"|"B"|"L"|"R"|"MOVE";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Main component
+// Component
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function GarageCompositor({
@@ -318,324 +483,314 @@ export default function GarageCompositor({
   const compositorRef = useRef<View>(null);
   const cH            = Math.round(containerWidth * 0.72);
 
-  // ── Animated pixel coords (60fps overlay) ──────────────────────────────────
+  // ── Animated values for 60fps overlay ─────────────────────────────────────
   const aBx = useRef(new Animated.Value(initialBox.xPct * containerWidth)).current;
   const aBy = useRef(new Animated.Value(initialBox.yPct * cH)).current;
   const aBw = useRef(new Animated.Value(initialBox.wPct * containerWidth)).current;
   const aBh = useRef(new Animated.Value(initialBox.hPct * cH)).current;
 
-  // ── React state (compositor, measurements — only updated on RAF) ────────────
+  // ── React state for compositor (~30fps via RAF) ────────────────────────────
   const [box, setBox]       = useState<Box>(initialBox);
   const [capturing, setCap] = useState(false);
-  const [status, setStatus] = useState<string|null>(null);
+  const [status, setStatus] = useState<string | null>(null);
 
-  const boxRef   = useRef<Box>(initialBox);
-  const startBox = useRef<Box>(initialBox);
-  const rafRef   = useRef<number|null>(null);
+  const boxRef    = useRef<Box>(initialBox);
+  const startBox  = useRef<Box>(initialBox);
+  const rafRef    = useRef<number | null>(null);
 
-  const flash=(msg:string)=>{setStatus(msg);setTimeout(()=>setStatus(null),1800);};
+  const flash = (msg: string) => { setStatus(msg); setTimeout(() => setStatus(null), 2000); };
 
-  // Sync Animated values when initialBox changes (reset)
-  useEffect(()=>{
-    aBx.setValue(initialBox.xPct*containerWidth);
-    aBy.setValue(initialBox.yPct*cH);
-    aBw.setValue(initialBox.wPct*containerWidth);
-    aBh.setValue(initialBox.hPct*cH);
+  useEffect(() => {
+    aBx.setValue(initialBox.xPct * containerWidth);
+    aBy.setValue(initialBox.yPct * cH);
+    aBw.setValue(initialBox.wPct * containerWidth);
+    aBh.setValue(initialBox.hPct * cH);
     setBox(initialBox);
-    boxRef.current=initialBox;
+    boxRef.current = initialBox;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[initialBox.xPct,initialBox.yPct,initialBox.wPct,initialBox.hPct]);
+  }, [initialBox.xPct, initialBox.yPct, initialBox.wPct, initialBox.hPct]);
 
-  // ── Box update: Animated values instantly, React state via RAF ─────────────
-  const updateBox=useCallback((b:Box)=>{
-    const px={
-      bx:b.xPct*containerWidth, by:b.yPct*cH,
-      bw:b.wPct*containerWidth, bh:b.hPct*cH,
-    };
-    // 60fps: update Animated values directly
-    aBx.setValue(px.bx); aBy.setValue(px.by);
-    aBw.setValue(px.bw); aBh.setValue(px.bh);
-    boxRef.current=b;
-    // ~30fps: update React state for compositor & measurements
-    if(rafRef.current) cancelAnimationFrame(rafRef.current);
-    rafRef.current=requestAnimationFrame(()=>{setBox(b);rafRef.current=null;});
+  const updateBox = useCallback((b: Box) => {
+    aBx.setValue(b.xPct * containerWidth);
+    aBy.setValue(b.yPct * cH);
+    aBw.setValue(b.wPct * containerWidth);
+    aBh.setValue(b.hPct * cH);
+    boxRef.current = b;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => { setBox(b); rafRef.current = null; });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[containerWidth,cH]);
+  }, [containerWidth, cH]);
 
-  // ── Gesture math ───────────────────────────────────────────────────────────
-  function computeBox(type:HT, s:Box, dx:number, dy:number):Box {
-    const rx=dx/containerWidth, ry=dy/cH;
-    let {xPct,yPct,wPct,hPct}=s;
-    switch(type){
-      case"TL": xPct=clamp(s.xPct+rx,0,s.xPct+s.wPct-MIN); yPct=clamp(s.yPct+ry,0,s.yPct+s.hPct-MIN); wPct=s.wPct-(xPct-s.xPct); hPct=s.hPct-(yPct-s.yPct); break;
-      case"TR": wPct=clamp(s.wPct+rx,MIN,1-s.xPct); yPct=clamp(s.yPct+ry,0,s.yPct+s.hPct-MIN); hPct=s.hPct-(yPct-s.yPct); break;
-      case"BL": xPct=clamp(s.xPct+rx,0,s.xPct+s.wPct-MIN); wPct=s.wPct-(xPct-s.xPct); hPct=clamp(s.hPct+ry,MIN,1-s.yPct); break;
-      case"BR": wPct=clamp(s.wPct+rx,MIN,1-s.xPct); hPct=clamp(s.hPct+ry,MIN,1-s.yPct); break;
-      case"T":  yPct=clamp(s.yPct+ry,0,s.yPct+s.hPct-MIN); hPct=s.hPct-(yPct-s.yPct); break;
-      case"B":  hPct=clamp(s.hPct+ry,MIN,1-s.yPct); break;
-      case"L":  xPct=clamp(s.xPct+rx,0,s.xPct+s.wPct-MIN); wPct=s.wPct-(xPct-s.xPct); break;
-      case"R":  wPct=clamp(s.wPct+rx,MIN,1-s.xPct); break;
-      case"MOVE": xPct=clamp(s.xPct+rx,0,1-s.wPct); yPct=clamp(s.yPct+ry,0,1-s.hPct); break;
+  // ── Gesture math ──────────────────────────────────────────────────────────
+  function computeBox(type: HT, s: Box, dx: number, dy: number): Box {
+    const rx = dx / containerWidth, ry = dy / cH;
+    let { xPct, yPct, wPct, hPct } = s;
+    switch (type) {
+      case "TL": xPct=clamp(s.xPct+rx,0,s.xPct+s.wPct-MIN); yPct=clamp(s.yPct+ry,0,s.yPct+s.hPct-MIN); wPct=s.wPct-(xPct-s.xPct); hPct=s.hPct-(yPct-s.yPct); break;
+      case "TR": wPct=clamp(s.wPct+rx,MIN,1-s.xPct); yPct=clamp(s.yPct+ry,0,s.yPct+s.hPct-MIN); hPct=s.hPct-(yPct-s.yPct); break;
+      case "BL": xPct=clamp(s.xPct+rx,0,s.xPct+s.wPct-MIN); wPct=s.wPct-(xPct-s.xPct); hPct=clamp(s.hPct+ry,MIN,1-s.yPct); break;
+      case "BR": wPct=clamp(s.wPct+rx,MIN,1-s.xPct); hPct=clamp(s.hPct+ry,MIN,1-s.yPct); break;
+      case "T":  yPct=clamp(s.yPct+ry,0,s.yPct+s.hPct-MIN); hPct=s.hPct-(yPct-s.yPct); break;
+      case "B":  hPct=clamp(s.hPct+ry,MIN,1-s.yPct); break;
+      case "L":  xPct=clamp(s.xPct+rx,0,s.xPct+s.wPct-MIN); wPct=s.wPct-(xPct-s.xPct); break;
+      case "R":  wPct=clamp(s.wPct+rx,MIN,1-s.xPct); break;
+      case "MOVE": xPct=clamp(s.xPct+rx,0,1-s.wPct); yPct=clamp(s.yPct+ry,0,1-s.hPct); break;
     }
-    return{xPct,yPct,wPct,hPct};
+    return { xPct, yPct, wPct, hPct };
   }
 
-  // ── PanResponder factory ───────────────────────────────────────────────────
-  function makePan(type:HT) {
+  function makePan(type: HT) {
     return PanResponder.create({
-      onStartShouldSetPanResponder:()=>true,
-      onMoveShouldSetPanResponder:()=>true,
-      onPanResponderGrant:()=>{ startBox.current={...boxRef.current}; },
-      onPanResponderMove:(_,g)=>{ updateBox(computeBox(type,startBox.current,g.dx,g.dy)); },
-      onPanResponderRelease:()=>{ setBox({...boxRef.current}); flash("✓"); },
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder:  () => true,
+      onPanResponderGrant:   () => { startBox.current = { ...boxRef.current }; },
+      onPanResponderMove:    (_, g) => { updateBox(computeBox(type, startBox.current, g.dx, g.dy)); },
+      onPanResponderRelease: () => { setBox({ ...boxRef.current }); },
     });
   }
 
-  // Stable PanResponder instances (created once)
   const pans = useRef({
     TL:makePan("TL"), TR:makePan("TR"), BL:makePan("BL"), BR:makePan("BR"),
     T:makePan("T"),   B:makePan("B"),   L:makePan("L"),   R:makePan("R"),
     MOVE:makePan("MOVE"),
   }).current;
 
-  // ── Snap to center ─────────────────────────────────────────────────────────
-  const handleSnapCenter=useCallback(()=>{
-    const nb:Box={...boxRef.current,xPct:(1-boxRef.current.wPct)/2,yPct:(1-boxRef.current.hPct)/2};
-    updateBox(nb); setBox(nb); flash("تم المحاذاة للمركز");
-  },[updateBox]);
+  const handleSnapCenter = useCallback(() => {
+    const b: Box = { ...boxRef.current, xPct:(1-boxRef.current.wPct)/2, yPct:(1-boxRef.current.hPct)/2 };
+    updateBox(b); setBox(b); flash("تم التوسيط ✓");
+  }, [updateBox]);
 
-  // ── Reset ──────────────────────────────────────────────────────────────────
-  const handleReset=useCallback(()=>{
-    updateBox(initialBox); setBox(initialBox); flash("تم إعادة ضبط التحديد");
+  const handleReset = useCallback(() => {
+    updateBox(initialBox); setBox(initialBox); flash("تم إعادة الضبط ✓");
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[initialBox,updateBox]);
+  }, [initialBox, updateBox]);
 
-  // ── Capture ────────────────────────────────────────────────────────────────
-  const handleCapture=useCallback(async()=>{
-    // Final sync before capture
-    setBox({...boxRef.current});
+  // ── Capture ───────────────────────────────────────────────────────────────
+  const handleCapture = useCallback(async () => {
+    setBox({ ...boxRef.current });
     setCap(true);
-    await new Promise<void>(r=>setTimeout(r,200));
-    try{
-      let b64="";
-      if(Platform.OS!=="web"&&compositorRef.current){
-        const uri=await captureRef(compositorRef,{format:"jpg",quality:0.95});
-        b64=await FileSystem.readAsStringAsync(uri,{encoding:"base64" as never});
+    await new Promise<void>(r => setTimeout(r, 220));
+    try {
+      let b64 = "";
+      if (Platform.OS !== "web" && compositorRef.current) {
+        const uri = await captureRef(compositorRef, { format:"jpg", quality:0.95 });
+        b64 = await FileSystem.readAsStringAsync(uri, { encoding:"base64" as never });
       } else {
-        try{
-          if(compositorRef.current){
-            const uri=await captureRef(compositorRef,{format:"jpg",quality:0.95,result:"data-uri"});
-            b64=uri.startsWith("data:")?uri.split(",")[1]??"":uri;
+        try {
+          if (compositorRef.current) {
+            const uri = await captureRef(compositorRef, { format:"jpg", quality:0.95, result:"data-uri" });
+            b64 = uri.startsWith("data:") ? uri.split(",")[1] ?? "" : uri;
           }
-        } catch{/* fall through to canvas */}
-        if(!b64||b64.length<200)
-          b64=await webCanvasCapture(propertyUri,boxRef.current,color,containerWidth,cH);
+        } catch { /* fall through */ }
+        if (!b64 || b64.length < 200)
+          b64 = await webCanvasCapture(propertyUri, boxRef.current, color, containerWidth, cH);
       }
-      if(b64&&b64.length>200){onCapture(b64);flash("تم توليد المعاينة بنجاح ✓");}
-      else{
-        const fb=await webCanvasCapture(propertyUri,boxRef.current,color,containerWidth,cH);
-        if(fb){onCapture(fb); flash("تم توليد المعاينة ✓");}
+      if (b64 && b64.length > 200) { onCapture(b64); flash("تم توليد المعاينة بنجاح ✓"); }
+      else {
+        const fb = await webCanvasCapture(propertyUri, boxRef.current, color, containerWidth, cH);
+        if (fb) { onCapture(fb); flash("تم توليد المعاينة ✓"); }
       }
-    } catch(err){
-      console.warn("Capture error:",err);
-      try{const fb=await webCanvasCapture(propertyUri,boxRef.current,color,containerWidth,cH);if(fb)onCapture(fb);}catch{}
+    } catch (err) {
+      console.warn("Capture error:", err);
+      try {
+        const fb = await webCanvasCapture(propertyUri, boxRef.current, color, containerWidth, cH);
+        if (fb) onCapture(fb);
+      } catch {}
       flash("تم توليد المعاينة");
-    } finally{setCap(false);}
+    } finally { setCap(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[onCapture,propertyUri,color,containerWidth,cH]);
+  }, [onCapture, propertyUri, color, containerWidth, cH]);
 
-  // ── Derived pixel values (for compositor — follows React state) ─────────────
+  // ── Derived compositor coords ──────────────────────────────────────────────
   const bx   = box.xPct * containerWidth;
   const by   = box.yPct * cH;
   const bw   = box.wPct * containerWidth;
   const bh   = box.hPct * cH;
+  const jW   = Math.max(8, bw * 0.038);
+  const hH   = Math.max(14, bh * 0.07);
+  const aoW  = Math.max(12, bw * 0.10);
+  const shadH = Math.max(8, bh * 0.06);
 
-  // Perspective angles from box position
-  const {rx:pRx, ry:pRy, reveal} = perspectiveAngles(box);
-
-  // Frame geometry
-  const jambW  = Math.max(reveal+2, bw*0.04);
-  const headH  = Math.max(10, bh*0.07);
-
-  // Live measurements
   const dispW = realWidthM
-    ? (box.wPct*(realWidthM/(initialBox.wPct||0.60))).toFixed(2)
-    : (box.wPct*5.5).toFixed(2);
+    ? (box.wPct * (realWidthM / (initialBox.wPct || 0.60))).toFixed(2)
+    : (box.wPct * 5.5).toFixed(2);
   const dispH = realHeightM
-    ? (box.hPct*(realHeightM/(initialBox.hPct||0.46))).toFixed(2)
-    : (box.hPct*3.8).toFixed(2);
+    ? (box.hPct * (realHeightM / (initialBox.hPct || 0.46))).toFixed(2)
+    : (box.hPct * 3.8).toFixed(2);
 
-  // Animated center coords (for mid-edge handles in overlay)
+  // Animated center coords
   const aCx = Animated.add(aBx, Animated.multiply(aBw, 0.5));
   const aCy = Animated.add(aBy, Animated.multiply(aBh, 0.5));
 
-  // ── Handle visual ──────────────────────────────────────────────────────────
-  const AHandle=({ax,ay,pan,type}:{ax:Animated.AnimatedNode;ay:Animated.AnimatedNode;pan:ReturnType<typeof PanResponder.create>;type:"corner"|"edge"})=>(
+  // Handle visual
+  const AHandle = ({ ax, ay, pan, corner }: {
+    ax: Animated.AnimatedNode; ay: Animated.AnimatedNode;
+    pan: ReturnType<typeof PanResponder.create>; corner: boolean;
+  }) => (
     <Animated.View
-      style={{position:"absolute",width:HIT,height:HIT,
-        left:Animated.subtract(ax as Animated.Value,HIT/2),
-        top:Animated.subtract(ay as Animated.Value,HIT/2),
-        alignItems:"center",justifyContent:"center"}}
+      style={{
+        position:"absolute", width:HIT, height:HIT,
+        left: Animated.subtract(ax as Animated.Value, HIT / 2),
+        top:  Animated.subtract(ay as Animated.Value, HIT / 2),
+        alignItems:"center", justifyContent:"center",
+      }}
       {...pan.panHandlers}
     >
-      <View style={type==="corner"?st.cornerDot:st.edgeDot}/>
+      <View style={corner ? st.cornerDot : st.edgeDot} />
     </Animated.View>
   );
 
   return (
-    <View style={{gap:10}}>
-      {/* ── Canvas ─────────────────────────────────────────────────────────── */}
-      <View style={{width:containerWidth,height:cH,borderRadius:16,overflow:"hidden",
-        shadowColor:"#000",shadowOpacity:0.25,shadowRadius:12,shadowOffset:{width:0,height:4},elevation:8}}>
+    <View style={{ gap: 10 }}>
 
-        {/* ① Compositor — captured for preview, never participates in touch */}
+      {/* ── Canvas ─────────────────────────────────────────────────────────── */}
+      <View style={[st.canvasWrap, { width:containerWidth, height:cH }]}>
+
+        {/* ① Compositor — captured, no touch */}
         <View
           ref={compositorRef}
-          style={{position:"absolute",width:containerWidth,height:cH,backgroundColor:"#111"}}
+          style={{ position:"absolute", width:containerWidth, height:cH, backgroundColor:"#111" }}
           pointerEvents="none"
         >
-          {/* Background photo */}
-          <Image source={{uri:propertyUri}} style={StyleSheet.absoluteFill} contentFit="cover"/>
+          {/* 1. Background photo */}
+          <Image source={{ uri: propertyUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
 
-          {/* Layer 2: outer shadow halo behind door */}
-          <View style={{position:"absolute",
-            left:bx-8, top:by-8, width:bw+16, height:bh+16,
-            backgroundColor:"rgba(0,0,0,0.30)", borderRadius:4}}
-            pointerEvents="none"/>
+          {/* 2. Recessed exterior halo (makes opening look inset in wall) */}
+          <LinearGradient
+            colors={["rgba(0,0,0,0.0)","rgba(0,0,0,0.28)","rgba(0,0,0,0.0)"]}
+            locations={[0,0.5,1]}
+            style={{ position:"absolute", left:bx-16, top:by-16, width:bw+32, height:bh+32, borderRadius:4 }}
+            pointerEvents="none"
+          />
 
-          {/* Layer 3: recessed interior void */}
-          <View style={{position:"absolute",
-            left:bx+jambW, top:by+headH, width:bw-jambW*2, height:bh-headH+2,
-            backgroundColor:"#080808"}}
-            pointerEvents="none"/>
+          {/* 3. Interior void */}
+          <View style={{ position:"absolute", left:bx+jW, top:by+hH, width:bw-jW*2, height:bh-hH+3,
+            backgroundColor:"#060606" }} pointerEvents="none" />
 
-          {/* Layer 4a: left side reveal (interior wall strip) */}
-          <LinearGradient colors={["rgba(0,0,0,0.78)","rgba(0,0,0,0.18)","rgba(0,0,0,0)"]}
+          {/* 4. Left side reveal */}
+          <LinearGradient colors={["rgba(0,0,0,0.85)","rgba(0,0,0,0)"]}
             start={{x:0,y:0}} end={{x:1,y:0}}
-            style={{position:"absolute",left:bx,top:by,width:jambW+6,height:bh}}
-            pointerEvents="none"/>
+            style={{ position:"absolute", left:bx, top:by, width:jW*2.2, height:bh }}
+            pointerEvents="none" />
 
-          {/* Layer 4b: right side reveal */}
-          <LinearGradient colors={["rgba(0,0,0,0)","rgba(0,0,0,0.18)","rgba(0,0,0,0.78)"]}
+          {/* 5. Right side reveal */}
+          <LinearGradient colors={["rgba(0,0,0,0)","rgba(0,0,0,0.85)"]}
             start={{x:0,y:0}} end={{x:1,y:0}}
-            style={{position:"absolute",left:bx+bw-jambW-6,top:by,width:jambW+6,height:bh}}
-            pointerEvents="none"/>
+            style={{ position:"absolute", left:bx+bw-jW*2.2, top:by, width:jW*2.2, height:bh }}
+            pointerEvents="none" />
 
-          {/* Layer 5: top lintel / header reveal */}
-          <LinearGradient colors={["rgba(0,0,0,0.80)","rgba(0,0,0,0.40)","rgba(0,0,0,0)"]}
-            style={{position:"absolute",left:bx,top:by,width:bw,height:headH*2}}
-            pointerEvents="none"/>
+          {/* 6. Top lintel / header */}
+          <LinearGradient colors={["rgba(0,0,0,0.88)","rgba(0,0,0,0.38)","rgba(0,0,0,0)"]}
+            style={{ position:"absolute", left:bx, top:by, width:bw, height:hH*2.5 }}
+            pointerEvents="none" />
 
-          {/* Layer 6: DOOR FACE with 3D perspective transform */}
-          <View style={{
-            position:"absolute", left:bx, top:by, width:bw, height:bh,
-            overflow:"hidden",
-            transform:[
-              {perspective:600},
-              {rotateY:`${pRy}deg`},
-              {rotateX:`${pRx}deg`},
-            ],
-          }} pointerEvents="none">
-            <DoorContent doorKey={doorKey} color={color} windowStyle={windowStyle} width={bw} height={bh}/>
+          {/* 7. DOOR FACE (no 3D distortion — exact colour match) */}
+          <View style={{ position:"absolute", left:bx, top:by, width:bw, height:bh, overflow:"hidden" }}
+            pointerEvents="none">
+            <DoorContent doorKey={doorKey} color={color} windowStyle={windowStyle} width={bw} height={bh} />
           </View>
 
-          {/* Layer 7: Ambient occlusion on door edges */}
-          {/* Left AO */}
-          <LinearGradient colors={["rgba(0,0,0,0.45)","rgba(0,0,0,0)"]}
-            start={{x:0,y:0}} end={{x:1,y:0}}
-            style={{position:"absolute",left:bx,top:by,width:bw*0.10,height:bh}}
-            pointerEvents="none"/>
-          {/* Right AO */}
-          <LinearGradient colors={["rgba(0,0,0,0)","rgba(0,0,0,0.45)"]}
-            start={{x:0,y:0}} end={{x:1,y:0}}
-            style={{position:"absolute",left:bx+bw*0.90,top:by,width:bw*0.10,height:bh}}
-            pointerEvents="none"/>
-          {/* Bottom AO */}
-          <LinearGradient colors={["rgba(0,0,0,0)","rgba(0,0,0,0.30)"]}
-            style={{position:"absolute",left:bx,top:by+bh*0.75,width:bw,height:bh*0.25}}
-            pointerEvents="none"/>
+          {/* 8. Door frame / jamb edge highlight */}
+          <View style={{ position:"absolute", left:bx, top:by, width:1.5, height:bh,
+            backgroundColor:"rgba(255,255,255,0.18)" }} pointerEvents="none" />
+          <View style={{ position:"absolute", left:bx+bw-1.5, top:by, width:1.5, height:bh,
+            backgroundColor:"rgba(255,255,255,0.12)" }} pointerEvents="none" />
 
-          {/* Layer 8: Ground cast shadow (wide soft ellipse below door) */}
+          {/* 9. Ambient occlusion at door edges */}
+          <LinearGradient colors={["rgba(0,0,0,0.52)","rgba(0,0,0,0)"]} start={{x:0,y:0}} end={{x:1,y:0}}
+            style={{ position:"absolute", left:bx, top:by, width:aoW, height:bh }} pointerEvents="none" />
+          <LinearGradient colors={["rgba(0,0,0,0)","rgba(0,0,0,0.52)"]} start={{x:0,y:0}} end={{x:1,y:0}}
+            style={{ position:"absolute", left:bx+bw-aoW, top:by, width:aoW, height:bh }} pointerEvents="none" />
+          <LinearGradient colors={["rgba(0,0,0,0)","rgba(0,0,0,0.38)"]}
+            style={{ position:"absolute", left:bx, top:by+bh*0.72, width:bw, height:bh*0.28 }} pointerEvents="none" />
+
+          {/* 10. Ground contact + cast shadow */}
           <LinearGradient
-            colors={["rgba(0,0,0,0.50)","rgba(0,0,0,0.22)","rgba(0,0,0,0)"]}
-            style={{position:"absolute",left:bx-bw*0.08,top:by+bh-2,width:bw*1.16,height:bh*0.10,borderRadius:bh*0.05}}
-            pointerEvents="none"/>
+            colors={["rgba(0,0,0,0.55)","rgba(0,0,0,0.20)","rgba(0,0,0,0)"]}
+            style={{ position:"absolute", left:bx-bw*0.10, top:by+bh-4, width:bw*1.20, height:shadH*2.5,
+              borderRadius:shadH }}
+            pointerEvents="none"
+          />
 
-          {/* Layer 9: top specular (thin bright line at very top of door) */}
-          <View style={{position:"absolute",left:bx+jambW,top:by+headH-1,width:bw-jambW*2,height:2,
-            backgroundColor:"rgba(255,255,255,0.14)"}} pointerEvents="none"/>
+          {/* 11. Environmental light match — subtle warm golden overlay */}
+          <View style={{ position:"absolute", left:bx, top:by, width:bw, height:bh,
+            backgroundColor:"rgba(80,50,10,0.04)" }} pointerEvents="none" />
 
-          {/* Layer 10: soft edge-blend gradients (feather door into background) */}
-          <LinearGradient colors={["rgba(0,0,0,0.18)","rgba(0,0,0,0.0)"]}
+          {/* 12. Edge feather — integrates door boundary into background */}
+          <LinearGradient colors={["rgba(0,0,0,0.12)","rgba(0,0,0,0)"]}
             start={{x:0,y:0}} end={{x:1,y:0}}
-            style={{position:"absolute",left:bx-12,top:by-4,width:18,height:bh+8}}
-            pointerEvents="none"/>
-          <LinearGradient colors={["rgba(0,0,0,0.0)","rgba(0,0,0,0.18)"]}
+            style={{ position:"absolute", left:bx-18, top:by-6, width:22, height:bh+12 }}
+            pointerEvents="none" />
+          <LinearGradient colors={["rgba(0,0,0,0)","rgba(0,0,0,0.12)"]}
             start={{x:0,y:0}} end={{x:1,y:0}}
-            style={{position:"absolute",left:bx+bw-6,top:by-4,width:18,height:bh+8}}
-            pointerEvents="none"/>
+            style={{ position:"absolute", left:bx+bw-4, top:by-6, width:22, height:bh+12 }}
+            pointerEvents="none" />
+          <LinearGradient colors={["rgba(0,0,0,0.10)","rgba(0,0,0,0)"]}
+            style={{ position:"absolute", left:bx-8, top:by-16, width:bw+16, height:20 }}
+            pointerEvents="none" />
         </View>
 
-        {/* ② Interactive overlay — 60fps via Animated values */}
-        <View style={{position:"absolute",width:containerWidth,height:cH}} pointerEvents="box-none">
+        {/* ② Overlay — 60fps, Animated values, no re-renders */}
+        <View style={{ position:"absolute", width:containerWidth, height:cH }} pointerEvents="box-none">
 
-          {/* Dashed selection border */}
-          <Animated.View style={{position:"absolute",
-            left:aBx, top:aBy, width:aBw, height:aBh,
-            borderWidth:1.5, borderColor:"rgba(255,215,0,0.80)", borderStyle:"dashed"}}
-            pointerEvents="none"/>
+          {/* Selection border */}
+          <Animated.View style={{
+            position:"absolute", left:aBx, top:aBy, width:aBw, height:aBh,
+            borderWidth:2, borderColor:"rgba(255,215,0,0.82)", borderStyle:"dashed",
+          }} pointerEvents="none" />
 
-          {/* Live measurements */}
-          <Animated.View style={{position:"absolute",left:aBx,top:Animated.subtract(aBy,22),width:aBw,alignItems:"center"}} pointerEvents="none">
+          {/* Measurements */}
+          <Animated.View style={{ position:"absolute", left:aBx, top:Animated.subtract(aBy,24), width:aBw, alignItems:"center" }} pointerEvents="none">
             <View style={st.measureBadge}><Text style={st.measureTxt}>{dispW} م</Text></View>
           </Animated.View>
-          <Animated.View style={{position:"absolute",left:Animated.subtract(aBx,46),top:aBy,height:aBh,justifyContent:"center"}} pointerEvents="none">
+          <Animated.View style={{ position:"absolute", left:Animated.subtract(aBx,48), top:aBy, height:aBh, justifyContent:"center" }} pointerEvents="none">
             <View style={st.measureBadgeV}><Text style={st.measureTxt}>{dispH} م</Text></View>
           </Animated.View>
 
-          {/* Center move zone */}
-          <Animated.View
-            style={{position:"absolute",
-              left:Animated.add(aBx,HIT), top:Animated.add(aBy,HIT),
-              width:Animated.subtract(aBw,HIT*2), height:Animated.subtract(aBh,HIT*2)}}
-            {...pans.MOVE.panHandlers}/>
+          {/* Center drag zone */}
+          <Animated.View style={{
+            position:"absolute",
+            left:Animated.add(aBx,HIT), top:Animated.add(aBy,HIT),
+            width:Animated.subtract(aBw,HIT*2), height:Animated.subtract(aBh,HIT*2),
+          }} {...pans.MOVE.panHandlers} />
 
           {/* 4 corners */}
-          <AHandle ax={aBx}                      ay={aBy}                      pan={pans.TL} type="corner"/>
-          <AHandle ax={Animated.add(aBx,aBw)}    ay={aBy}                      pan={pans.TR} type="corner"/>
-          <AHandle ax={aBx}                      ay={Animated.add(aBy,aBh)}    pan={pans.BL} type="corner"/>
-          <AHandle ax={Animated.add(aBx,aBw)}    ay={Animated.add(aBy,aBh)}    pan={pans.BR} type="corner"/>
+          <AHandle ax={aBx}                   ay={aBy}                   pan={pans.TL} corner />
+          <AHandle ax={Animated.add(aBx,aBw)} ay={aBy}                   pan={pans.TR} corner />
+          <AHandle ax={aBx}                   ay={Animated.add(aBy,aBh)} pan={pans.BL} corner />
+          <AHandle ax={Animated.add(aBx,aBw)} ay={Animated.add(aBy,aBh)} pan={pans.BR} corner />
           {/* 4 edge midpoints */}
-          <AHandle ax={aCx}                      ay={aBy}                      pan={pans.T}  type="edge"/>
-          <AHandle ax={aCx}                      ay={Animated.add(aBy,aBh)}    pan={pans.B}  type="edge"/>
-          <AHandle ax={aBx}                      ay={aCy}                      pan={pans.L}  type="edge"/>
-          <AHandle ax={Animated.add(aBx,aBw)}    ay={aCy}                      pan={pans.R}  type="edge"/>
+          <AHandle ax={aCx}                   ay={aBy}                   pan={pans.T}  corner={false} />
+          <AHandle ax={aCx}                   ay={Animated.add(aBy,aBh)} pan={pans.B}  corner={false} />
+          <AHandle ax={aBx}                   ay={aCy}                   pan={pans.L}  corner={false} />
+          <AHandle ax={Animated.add(aBx,aBw)} ay={aCy}                   pan={pans.R}  corner={false} />
         </View>
       </View>
 
-      {/* ── Hint ─────────────────────────────────────────────────────────────── */}
-      <Text style={[st.hint,{color:colors.mutedForeground}]}>
-        {status && status!=="✓"
+      {/* ── Instruction ──────────────────────────────────────────────────────── */}
+      <Text style={[st.hint, { color: colors.mutedForeground }]}>
+        {(status && status !== "✓")
           ? status
-          : "اسحب المركز للتحريك • اسحب الزوايا أو الأضلاع للتغيير الحجم"}
+          : "اسحب المركز للتحريك • اسحب الزوايا أو الأضلاع لتغيير الحجم"}
       </Text>
 
       {/* ── Buttons ──────────────────────────────────────────────────────────── */}
       <View style={st.btnRow}>
-        <TouchableOpacity style={[st.smallBtn,{borderColor:colors.border}]} onPress={handleReset} disabled={capturing} activeOpacity={0.8}>
-          <Ionicons name="refresh" size={14} color={colors.copper}/>
-          <Text style={[st.smallBtnTxt,{color:colors.copper}]}>إعادة ضبط</Text>
+        <TouchableOpacity style={[st.smallBtn, { borderColor:colors.border }]} onPress={handleReset} disabled={capturing} activeOpacity={0.8}>
+          <Ionicons name="refresh" size={14} color={colors.copper} />
+          <Text style={[st.smallBtnTxt, { color:colors.copper }]}>إعادة ضبط</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[st.smallBtn,{borderColor:colors.border}]} onPress={handleSnapCenter} disabled={capturing} activeOpacity={0.8}>
-          <Ionicons name="contract-outline" size={14} color={colors.copper}/>
-          <Text style={[st.smallBtnTxt,{color:colors.copper}]}>توسيط</Text>
+        <TouchableOpacity style={[st.smallBtn, { borderColor:colors.border }]} onPress={handleSnapCenter} disabled={capturing} activeOpacity={0.8}>
+          <Ionicons name="contract-outline" size={14} color={colors.copper} />
+          <Text style={[st.smallBtnTxt, { color:colors.copper }]}>توسيط</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[st.generateBtn,{backgroundColor:colors.copper,opacity:capturing?0.75:1}]}
-          onPress={handleCapture} disabled={capturing} activeOpacity={0.85}>
+          style={[st.generateBtn, { backgroundColor:colors.copper, opacity:capturing?0.75:1 }]}
+          onPress={handleCapture} disabled={capturing} activeOpacity={0.85}
+        >
           {capturing
-            ? <><ActivityIndicator color="#fff" size="small"/><Text style={st.generateTxt}>جارٍ التوليد…</Text></>
-            : <><Ionicons name="camera" size={18} color="#fff"/><Text style={st.generateTxt}>توليد المعاينة</Text></>}
+            ? <><ActivityIndicator color="#fff" size="small" /><Text style={st.generateTxt}>جارٍ التوليد…</Text></>
+            : <><Ionicons name="camera" size={18} color="#fff" /><Text style={st.generateTxt}>توليد المعاينة</Text></>}
         </TouchableOpacity>
       </View>
     </View>
@@ -646,38 +801,46 @@ export default function GarageCompositor({
 // Styles
 // ─────────────────────────────────────────────────────────────────────────────
 
-const st=StyleSheet.create({
-  cornerDot:{
-    width:DOT,height:DOT,borderRadius:DOT/2,
-    backgroundColor:"#FFD700",borderWidth:3,borderColor:"#fff",
-    shadowColor:"#000",shadowOpacity:0.6,shadowRadius:6,shadowOffset:{width:0,height:2},elevation:10,
+const st = StyleSheet.create({
+  canvasWrap: {
+    borderRadius: 16, overflow:"hidden",
+    shadowColor:"#000", shadowOpacity:0.30, shadowRadius:14,
+    shadowOffset:{width:0,height:5}, elevation:9,
   },
-  edgeDot:{
-    width:DOT-6,height:DOT-6,borderRadius:(DOT-6)/2,
-    backgroundColor:"rgba(255,215,0,0.88)",borderWidth:2.5,borderColor:"#fff",
-    shadowColor:"#000",shadowOpacity:0.45,shadowRadius:4,shadowOffset:{width:0,height:1},elevation:7,
+  cornerDot: {
+    width:DOT, height:DOT, borderRadius:DOT/2,
+    backgroundColor:"#FFD700", borderWidth:3, borderColor:"#fff",
+    shadowColor:"#000", shadowOpacity:0.65, shadowRadius:7,
+    shadowOffset:{width:0,height:2}, elevation:11,
   },
-  measureBadge:{
-    backgroundColor:"rgba(0,0,0,0.70)",borderRadius:7,
-    paddingHorizontal:8,paddingVertical:3,
+  edgeDot: {
+    width:EDOT, height:EDOT, borderRadius:EDOT/2,
+    backgroundColor:"rgba(255,215,0,0.90)", borderWidth:2.5, borderColor:"#fff",
+    shadowColor:"#000", shadowOpacity:0.50, shadowRadius:4,
+    shadowOffset:{width:0,height:1}, elevation:8,
   },
-  measureBadgeV:{
-    backgroundColor:"rgba(0,0,0,0.70)",borderRadius:7,
-    paddingHorizontal:5,paddingVertical:4,
+  measureBadge: {
+    backgroundColor:"rgba(0,0,0,0.72)", borderRadius:7,
+    paddingHorizontal:8, paddingVertical:3,
+  },
+  measureBadgeV: {
+    backgroundColor:"rgba(0,0,0,0.72)", borderRadius:7,
+    paddingHorizontal:5, paddingVertical:4,
     transform:[{rotate:"-90deg"}],
   },
-  measureTxt:{color:"#FFD700",fontSize:11,fontWeight:"700"},
-  hint:{fontSize:12,textAlign:"center",writingDirection:"rtl",minHeight:18},
-  btnRow:{flexDirection:"row-reverse",gap:8,alignItems:"center"},
-  smallBtn:{
-    flex:1,flexDirection:"row-reverse",alignItems:"center",justifyContent:"center",
-    gap:5,paddingVertical:13,borderRadius:12,borderWidth:1.5,
+  measureTxt: { color:"#FFD700", fontSize:11, fontWeight:"700" },
+  hint: { fontSize:12, textAlign:"center", writingDirection:"rtl", minHeight:18 },
+  btnRow: { flexDirection:"row-reverse", gap:8, alignItems:"center" },
+  smallBtn: {
+    flex:1, flexDirection:"row-reverse", alignItems:"center", justifyContent:"center",
+    gap:5, paddingVertical:14, borderRadius:12, borderWidth:1.5,
   },
-  smallBtnTxt:{fontSize:12,fontWeight:"600",writingDirection:"rtl"},
-  generateBtn:{
-    flex:2,flexDirection:"row-reverse",alignItems:"center",justifyContent:"center",
-    gap:8,paddingVertical:15,borderRadius:14,
-    shadowColor:"#A67C52",shadowOffset:{width:0,height:4},shadowOpacity:0.3,shadowRadius:8,elevation:7,
+  smallBtnTxt: { fontSize:12, fontWeight:"600", writingDirection:"rtl" },
+  generateBtn: {
+    flex:2, flexDirection:"row-reverse", alignItems:"center", justifyContent:"center",
+    gap:8, paddingVertical:16, borderRadius:14,
+    shadowColor:"#A67C52", shadowOffset:{width:0,height:4},
+    shadowOpacity:0.32, shadowRadius:8, elevation:7,
   },
-  generateTxt:{color:"#fff",fontSize:15,fontWeight:"700",writingDirection:"rtl"},
+  generateTxt: { color:"#fff", fontSize:15, fontWeight:"700", writingDirection:"rtl" },
 });
