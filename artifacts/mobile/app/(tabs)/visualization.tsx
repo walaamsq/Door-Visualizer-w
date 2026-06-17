@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { useCallback, useRef, useState } from "react";
 import {
@@ -15,7 +16,6 @@ import {
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { ProgressHeader } from "@/components/ProgressHeader";
-import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import GarageCompositor, { type Box } from "@/components/GarageCompositor";
 import { getDoorByKey } from "@/data/doorTypes";
 
@@ -28,8 +28,8 @@ const COLOR_HEX: Record<string, string> = {
 };
 
 export default function VisualizationScreen() {
-  const colors = useColors();
-  const router = useRouter();
+  const colors  = useColors();
+  const router  = useRouter();
   const {
     originalImageUri,
     openingBox,
@@ -47,18 +47,18 @@ export default function VisualizationScreen() {
   const [capturedBase64, setCapturedBase64] = useState<string | null>(generatedImageBase64);
   const fadeAnim = useRef(new Animated.Value(generatedImageBase64 ? 1 : 0)).current;
 
-  const sliderWidth = SCREEN_WIDTH - 40;
-  const door = selectedDoor ? getDoorByKey(selectedDoor) : null;
+  // Full width minus small padding for maximum image size
+  const compositorWidth = SCREEN_WIDTH - 24;
+  const door     = selectedDoor ? getDoorByKey(selectedDoor) : null;
   const colorHex = COLOR_HEX[selectedColor] ?? colors.copper;
 
-  // Default box: centered horizontally, lower-middle of frame — typical garage opening zone
-  const defaultBox: Box = { xPct: 0.20, yPct: 0.35, wPct: 0.58, hPct: 0.46 };
+  const defaultBox: Box = { xPct: 0.18, yPct: 0.32, wPct: 0.62, hPct: 0.48 };
   const initialBox: Box = openingBox
     ? {
         xPct: Math.max(0, Math.min(0.85, openingBox.xPct)),
         yPct: Math.max(0, Math.min(0.85, openingBox.yPct)),
-        wPct: Math.max(0.15, Math.min(0.95, openingBox.wPct)),
-        hPct: Math.max(0.15, Math.min(0.95, openingBox.hPct)),
+        wPct: Math.max(0.15, Math.min(0.90, openingBox.wPct)),
+        hPct: Math.max(0.15, Math.min(0.90, openingBox.hPct)),
       }
     : defaultBox;
 
@@ -69,7 +69,7 @@ export default function VisualizationScreen() {
       setPhase("preview");
       fadeAnim.setValue(0);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Animated.timing(fadeAnim, { toValue: 1, duration: 700, useNativeDriver: true }).start();
+      Animated.timing(fadeAnim, { toValue: 1, duration: 600, useNativeDriver: true }).start();
     },
     [setGeneratedImage, fadeAnim]
   );
@@ -98,25 +98,21 @@ export default function VisualizationScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ProgressHeader step={5} title="التصور المرئي" />
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-
-        {/* ── COMPOSE phase: adjust & capture ── */}
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ── COMPOSE phase ── */}
         {phase === "compose" && (
           <>
             <View style={styles.instructionRow}>
               <View style={[styles.badge, { backgroundColor: `${colors.copper}18`, borderColor: `${colors.copper}40` }]}>
-                <Ionicons name="sparkles" size={13} color={colors.copper} />
+                <Ionicons name="move" size={13} color={colors.copper} />
                 <Text style={[styles.badgeText, { color: colors.copper }]}>
-                  {openingBox ? "تم اكتشاف الفتحة تلقائياً" : "موضع افتراضي"}
+                  {openingBox ? "تم اكتشاف الفتحة تلقائياً" : "اضبط موضع الباب"}
                 </Text>
               </View>
             </View>
-            <Text style={[styles.instruction, { color: colors.foreground }]}>
-              ضع الباب على فتحة الكراج
-            </Text>
-            <Text style={[styles.subInstruction, { color: colors.mutedForeground }]}>
-              اسحب الإطار لتحريكه، اسحب الزوايا لتغيير حجمه، ثم التقط المعاينة.
-            </Text>
 
             <GarageCompositor
               propertyUri={originalImageUri}
@@ -124,27 +120,55 @@ export default function VisualizationScreen() {
               color={selectedColor}
               windowStyle={selectedWindowStyle}
               initialBox={initialBox}
-              containerWidth={sliderWidth}
+              containerWidth={compositorWidth}
+              realWidthM={dimensions?.width}
+              realHeightM={dimensions?.height}
               onCapture={handleCapture}
             />
           </>
         )}
 
-        {/* ── PREVIEW phase: before/after slider ── */}
+        {/* ── PREVIEW phase ── */}
         {phase === "preview" && capturedBase64 && (
           <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
-            <Text style={[styles.previewHint, { color: colors.mutedForeground }]}>
-              المعاينة المولّدة — اسحب للمقارنة مع الصورة الأصلية
-            </Text>
 
-            <BeforeAfterSlider
-              beforeUri={originalImageUri}
-              afterBase64={capturedBase64}
-              width={sliderWidth}
-              height={sliderWidth * 0.65}
-            />
+            {/* ── Large preview image (primary focus) ── */}
+            <View style={[styles.previewCard, { borderColor: colors.border }]}>
+              <Text style={[styles.previewLabel, { color: colors.mutedForeground }]}>
+                المعاينة المولّدة
+              </Text>
+              <Image
+                source={{ uri: `data:image/jpeg;base64,${capturedBase64}` }}
+                style={{
+                  width: compositorWidth,
+                  height: compositorWidth * 0.72,
+                  borderRadius: 14,
+                }}
+                contentFit="cover"
+              />
+              {/* Before/After badge row */}
+              <View style={styles.compareRow}>
+                <Image
+                  source={{ uri: originalImageUri }}
+                  style={styles.thumbBefore}
+                  contentFit="cover"
+                />
+                <View style={styles.compareArrow}>
+                  <Ionicons name="arrow-back" size={16} color={colors.copper} />
+                </View>
+                <Image
+                  source={{ uri: `data:image/jpeg;base64,${capturedBase64}` }}
+                  style={styles.thumbAfter}
+                  contentFit="cover"
+                />
+                <View>
+                  <Text style={[styles.thumbLabelBefore, { color: colors.mutedForeground }]}>قبل</Text>
+                  <Text style={[styles.thumbLabelAfter, { color: colors.copper }]}>بعد</Text>
+                </View>
+              </View>
+            </View>
 
-            {/* Specs card */}
+            {/* Specs strip */}
             <View style={[styles.specsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={styles.specItem}>
                 <View style={[styles.colorDot, { backgroundColor: colorHex, borderColor: colors.border }]} />
@@ -159,34 +183,35 @@ export default function VisualizationScreen() {
               <View style={[styles.specDivider, { backgroundColor: colors.border }]} />
               <View style={styles.specItem}>
                 <Text style={[styles.specVal, { color: colors.copper }]}>
-                  {dimensions?.width}م × {dimensions?.height}م
+                  {dimensions?.width ?? "—"}م × {dimensions?.height ?? "—"}م
                 </Text>
                 <Text style={[styles.specLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
               </View>
             </View>
 
-            {/* Navigation */}
+            {/* ── Primary CTA: التالي ── */}
             <TouchableOpacity
               style={[styles.nextBtn, { backgroundColor: colors.copper }]}
               onPress={() => router.push("/(tabs)/recommendation")}
               activeOpacity={0.85}
             >
-              <Ionicons name="arrow-back" size={20} color="#fff" style={{ marginLeft: 8 }} />
-              <Text style={styles.nextBtnText}>توصية الذكاء الاصطناعي</Text>
+              <Ionicons name="arrow-back" size={22} color="#fff" style={{ marginLeft: 8 }} />
+              <Text style={styles.nextBtnText}>التالي — التوصية</Text>
             </TouchableOpacity>
 
+            {/* Secondary: redo */}
             <TouchableOpacity
               style={[styles.regenBtn, { borderColor: colors.border }]}
               onPress={handleRedo}
               activeOpacity={0.8}
             >
-              <Ionicons name="create-outline" size={16} color={colors.copper} />
-              <Text style={[styles.regenText, { color: colors.copper }]}>إعادة ضبط موضع الباب</Text>
+              <Ionicons name="create-outline" size={16} color={colors.mutedForeground} />
+              <Text style={[styles.regenText, { color: colors.mutedForeground }]}>إعادة ضبط موضع الباب</Text>
             </TouchableOpacity>
           </Animated.View>
         )}
 
-        {Platform.OS === "web" && <View style={{ height: 34 }} />}
+        {Platform.OS === "web" && <View style={{ height: 40 }} />}
       </ScrollView>
     </View>
   );
@@ -194,7 +219,7 @@ export default function VisualizationScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { padding: 20, gap: 14 },
+  scroll: { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 32, gap: 14 },
 
   empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16, padding: 40 },
   emptyText: { textAlign: "center", writingDirection: "rtl", fontSize: 15 },
@@ -202,40 +227,64 @@ const styles = StyleSheet.create({
   instructionRow: { alignItems: "flex-end" },
   badge: {
     flexDirection: "row-reverse", alignItems: "center", gap: 6,
-    borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 4,
+    borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5,
   },
   badgeText: { fontSize: 12, fontWeight: "600" },
 
-  instruction: {
-    fontSize: 18, fontWeight: "700", textAlign: "right", writingDirection: "rtl",
+  // Preview card
+  previewCard: {
+    borderRadius: 16, borderWidth: 1, overflow: "hidden",
+    gap: 0,
   },
-  subInstruction: {
-    fontSize: 13, textAlign: "right", writingDirection: "rtl", marginTop: -6,
+  previewLabel: {
+    fontSize: 11, textAlign: "center", writingDirection: "rtl",
+    paddingVertical: 8, paddingHorizontal: 16,
   },
 
-  previewHint: { fontSize: 13, textAlign: "center", writingDirection: "rtl" },
+  // Comparison thumbnails
+  compareRow: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 10,
+    padding: 12,
+  },
+  thumbBefore: {
+    width: 80, height: 54, borderRadius: 8,
+  },
+  thumbAfter: {
+    flex: 1, height: 54, borderRadius: 8,
+  },
+  compareArrow: {
+    width: 28, height: 28, borderRadius: 14,
+    alignItems: "center", justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.08)",
+  },
+  thumbLabelBefore: { fontSize: 10, textAlign: "right", writingDirection: "rtl" },
+  thumbLabelAfter:  { fontSize: 10, fontWeight: "700", textAlign: "right", writingDirection: "rtl" },
 
+  // Specs
   specsCard: {
-    borderRadius: 14, padding: 16, borderWidth: 1,
+    borderRadius: 14, padding: 14, borderWidth: 1,
     flexDirection: "row-reverse", alignItems: "center",
   },
   specItem: { flex: 1, alignItems: "center", gap: 4 },
-  specLabel: { fontSize: 11, writingDirection: "rtl" },
+  specLabel: { fontSize: 10, writingDirection: "rtl" },
   specVal: { fontSize: 13, fontWeight: "700", textAlign: "center", writingDirection: "rtl" },
-  specDivider: { width: 1, height: 36, marginHorizontal: 8 },
+  specDivider: { width: 1, height: 32, marginHorizontal: 6 },
   colorDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1 },
 
+  // Buttons
   nextBtn: {
     flexDirection: "row-reverse", alignItems: "center", justifyContent: "center",
-    gap: 10, padding: 18, borderRadius: 14,
+    gap: 10, paddingVertical: 20, borderRadius: 16,
     shadowColor: "#A67C52", shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
+    shadowOpacity: 0.35, shadowRadius: 10, elevation: 8,
   },
-  nextBtnText: { color: "#fff", fontSize: 17, fontWeight: "700", writingDirection: "rtl" },
+  nextBtnText: { color: "#fff", fontSize: 18, fontWeight: "700", writingDirection: "rtl" },
 
   regenBtn: {
     flexDirection: "row-reverse", alignItems: "center", justifyContent: "center",
-    gap: 8, padding: 12, borderRadius: 10, borderWidth: 1,
+    gap: 8, paddingVertical: 12, borderRadius: 12, borderWidth: 1,
   },
-  regenText: { fontSize: 14, fontWeight: "600", writingDirection: "rtl" },
+  regenText: { fontSize: 13, writingDirection: "rtl" },
 });

@@ -1,0 +1,64 @@
+Please fix the entire garage preview workflow. The current implementation is not working correctly.
+
+Current Issues:
+
+1. The garage opening selection handles are difficult to drag and resize.
+2. The yellow corner points do not respond smoothly on mobile touch devices.
+3. The garage opening box cannot be adjusted accurately.
+4. Preview generation is slow or sometimes fails completely.
+5. The generated image is too small and low quality.
+6. The final result does not look realistic.
+7. The app currently requires a Gemini API key, but I do not have one.
+8. The app should continue working even without Gemini.
+
+Required Changes:
+
+1. Garage Opening Selection
+- Make all corner handles easy to drag on mobile.
+- Increase touch area significantly.
+- Allow smooth resizing and repositioning.
+- Update coordinates in real time.
+- Keep selection inside image boundaries.
+- Add "Reset Selection" button.
+- Add "Confirm Selection" button.
+
+2. Preview Generation
+- Remove dependency on Gemini API.
+- Do not require any external AI API key.
+- Generate the preview locally using Computer Vision and image compositing.
+- Use the uploaded garage photo as the background.
+- Use the selected garage door model.
+- Fit the selected door perfectly inside the selected garage opening.
+- Preserve aspect ratio.
+- Add realistic shadows, perspective and scaling.
+- Result should look like a real installed garage door.
+
+3. Performance
+- Preview generation should take less than 2 seconds.
+- Never leave the user with a blank screen.
+- Show loading indicator while generating.
+- Always return a result.
+
+4. Image Quality
+- Generate a large high-resolution preview.
+- Make the preview at least 1200px wide internally.
+- Improve sharpness and clarity.
+- Allow zooming on the final image.
+- Display the final preview much larger on screen.
+
+5. Arabic UI
+Keep the entire application in Arabic.
+
+Examples:
+"اسحب الزوايا لتحديد فتحة الكراج"
+"اعتماد التحديد"
+"إعادة ضبط التحديد"
+"توليد المعاينة"
+"تم توليد المعاينة بنجاح"
+
+Most Important:
+
+This project must work completely without Gemini API and without any paid AI service.
+
+Use Computer Vision for garage opening detection and local image compositing for preview generation.
+The result should look realistic, professional and suitable for a hackathon demo.
