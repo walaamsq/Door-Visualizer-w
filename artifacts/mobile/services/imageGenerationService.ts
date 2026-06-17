@@ -1,4 +1,6 @@
 export interface VisualizationParams {
+  propertyBase64: string;
+  propertyMimeType?: string;
   doorType: string;
   color: string;
   windowStyle: string;
@@ -26,7 +28,15 @@ export async function generateDoorVisualization(
     const res = await fetch(`${API_BASE}/api/visualize`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
+      body: JSON.stringify({
+        propertyBase64: params.propertyBase64,
+        propertyMimeType: params.propertyMimeType ?? "image/jpeg",
+        doorType: params.doorType,
+        color: params.color,
+        windowStyle: params.windowStyle,
+        width: params.width,
+        height: params.height,
+      }),
     });
 
     if (!res.ok) {

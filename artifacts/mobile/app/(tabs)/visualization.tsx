@@ -76,7 +76,7 @@ export default function VisualizationScreen() {
 
     try {
       const result = await generateDoorVisualization({
-        propertyBase64: originalImageBase64,
+        propertyBase64: originalImageBase64 as string,
         doorType: door.nameAr,
         color: selectedColor,
         windowStyle: selectedWindowStyle,
@@ -116,7 +116,7 @@ export default function VisualizationScreen() {
         {generated && originalImageUri && (
           <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
             <Text style={[styles.sliderHint, { color: colors.mutedForeground }]}>
-              اسحب الشريط لمقارنة قبل وبعد
+              معاينة واقعية على منزلك الفعلي — اسحب للمقارنة
             </Text>
             <BeforeAfterSlider
               beforeUri={originalImageUri}
@@ -133,7 +133,7 @@ export default function VisualizationScreen() {
         {!loading && isMock && originalImageUri && door && dimensions && (
           <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
             <Text style={[styles.sliderHint, { color: colors.mutedForeground }]}>
-              تصور الباب على عقارك
+              معاينة واقعية على منزلك الفعلي
             </Text>
 
             {/* Rendered door on property photo */}
