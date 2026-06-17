@@ -77,6 +77,7 @@ export default function VisualizationScreen() {
     try {
       const result = await generateDoorVisualization({
         propertyBase64: originalImageBase64 as string,
+        doorKey: selectedDoor ?? "sectional",
         doorType: door.nameAr,
         color: selectedColor,
         windowStyle: selectedWindowStyle,

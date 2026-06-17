@@ -1,6 +1,7 @@
 export interface VisualizationParams {
   propertyBase64: string;
   propertyMimeType?: string;
+  doorKey: string;
   doorType: string;
   color: string;
   windowStyle: string;
@@ -31,6 +32,7 @@ export async function generateDoorVisualization(
       body: JSON.stringify({
         propertyBase64: params.propertyBase64,
         propertyMimeType: params.propertyMimeType ?? "image/jpeg",
+        doorKey: params.doorKey,
         doorType: params.doorType,
         color: params.color,
         windowStyle: params.windowStyle,
