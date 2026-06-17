@@ -1,9 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -21,6 +20,7 @@ import { ProgressHeader } from "@/components/ProgressHeader";
 import GarageCompositor, { type Box } from "@/components/GarageCompositor";
 import { getDoorByKey } from "@/data/doorTypes";
 import { generateDoorVisualization } from "@/services/imageGenerationService";
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -46,21 +46,36 @@ export default function VisualizationScreen() {
     setGeneratedImage,
   } = useApp();
 
-  const [phase, setPhase] = useState<Phase>(
+  // ── Phase state ────────────────────────────────────────────────────────────
+  const [phase, setPhase] = useState<Phase>(() =>
     generatedImageBase64 ? "preview" : "compose"
   );
 
-  // compositeB64: the local render from GarageCompositor (shown immediately)
-  const [compositeB64,  setCompositeB64]  = useState<string | null>(null);
-  // aiB64: the AI-enhanced result (replaces composite when ready)
-  const [aiB64,         setAiB64]         = useState<string | null>(generatedImageBase64);
-  const [aiError,       setAiError]       = useState<string | null>(null);
+  // compositeB64: local render from GarageCompositor (instant, shown immediately)
+  const compositeRef   = useRef<string | null>(null);
+  const [compositeB64, setCompositeB64] = useState<string | null>(null);
 
-  const fadeAnim = useRef(new Animated.Value(generatedImageBase64 ? 1 : 0)).current;
+  // aiB64: AI-enhanced result (replaces composite when ready; null = use composite)
+  const [aiB64,    setAiB64]    = useState<string | null>(null);
+  const [aiError,  setAiError]  = useState<string | null>(null);
+  const [aiDone,   setAiDone]   = useState<boolean>(false);
+
+  const fadeAnim = useRef(new Animated.Value(0)).current;
 
   const compositorWidth = SCREEN_WIDTH - 24;
   const door     = selectedDoor ? getDoorByKey(selectedDoor) : null;
   const colorHex = COLOR_HEX[selectedColor] ?? colors.copper;
+
+  // On mount: if a generated image already exists in context, restore preview state
+  useEffect(() => {
+    if (generatedImageBase64 && phase === "compose") {
+      setAiB64(generatedImageBase64);
+      setAiDone(true);
+      setPhase("preview");
+      Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: true }).start();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const defaultBox: Box = { xPct: 0.18, yPct: 0.32, wPct: 0.62, hPct: 0.48 };
   const initialBox: Box = openingBox
@@ -72,62 +87,37 @@ export default function VisualizationScreen() {
       }
     : defaultBox;
 
-  // ── Called by GarageCompositor with the local composite image ─────────────
+  // ── Called by GarageCompositor once the local composite is ready ───────────
   const handleCapture = useCallback(
     async (compositeBase64: string) => {
+      // 1. Immediately store composite and show enhancing UI — no blank screen
+      compositeRef.current = compositeBase64;
       setCompositeB64(compositeBase64);
       setAiB64(null);
       setAiError(null);
+      setAiDone(false);
       setPhase("enhancing");
       fadeAnim.setValue(0);
-      Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }).start();
+      Animated.timing(fadeAnim, { toValue: 1, duration: 350, useNativeDriver: true }).start();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-      if (!selectedDoor || !selectedColor) return;
-
-      // Read the original house image as base64 for the API
-      let propertyBase64 = "";
-      try {
-        if (Platform.OS !== "web" && originalImageUri) {
-          propertyBase64 = await FileSystem.readAsStringAsync(originalImageUri, {
-            encoding: "base64" as never,
-          });
-        } else if (originalImageUri?.startsWith("data:")) {
-          propertyBase64 = originalImageUri.split(",")[1] ?? "";
-        } else if (originalImageUri) {
-          try {
-            const resp = await fetch(originalImageUri);
-            const blob = await resp.blob();
-            propertyBase64 = await new Promise<string>((res) => {
-              const reader = new FileReader();
-              reader.onloadend = () => {
-                const result = reader.result as string;
-                res(result.split(",")[1] ?? "");
-              };
-              reader.readAsDataURL(blob);
-            });
-          } catch {
-            propertyBase64 = "";
-          }
-        }
-      } catch {
-        propertyBase64 = "";
+      if (!selectedDoor || !selectedColor) {
+        // No door selected — just show composite
+        setGeneratedImage(compositeBase64);
+        setAiDone(true);
+        setPhase("preview");
+        return;
       }
-
-      const doorData = getDoorByKey(selectedDoor);
 
       try {
         const result = await generateDoorVisualization({
-          propertyBase64,
-          propertyMimeType: "image/jpeg",
           compositeBase64,
           compositeMimeType: "image/jpeg",
-          doorKey:      selectedDoor,
-          doorType:     doorData?.nameAr ?? selectedDoor,
-          color:        selectedColor,
-          windowStyle:  selectedWindowStyle ?? "",
-          width:        dimensions?.width  ?? 3.0,
-          height:       dimensions?.height ?? 2.1,
+          doorKey:     selectedDoor,
+          color:       selectedColor,
+          windowStyle: selectedWindowStyle ?? "",
+          width:       dimensions?.width  ?? 3.0,
+          height:      dimensions?.height ?? 2.1,
         });
 
         if (result.base64 && !result.isMock) {
@@ -135,31 +125,35 @@ export default function VisualizationScreen() {
           setGeneratedImage(result.base64);
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } else {
-          // AI failed — fall back to composite
+          // AI unavailable — save composite as the result
           setAiB64(null);
           setGeneratedImage(compositeBase64);
-          if (result.mockReason) setAiError(result.mockReason);
+          setAiError(result.mockReason ?? null);
         }
       } catch {
+        // Network / unexpected error — fall back to composite silently
         setAiB64(null);
         setGeneratedImage(compositeBase64);
         setAiError("تعذّر الاتصال بالذكاء الاصطناعي");
       } finally {
+        setAiDone(true);
         setPhase("preview");
         fadeAnim.setValue(0);
-        Animated.timing(fadeAnim, { toValue: 1, duration: 600, useNativeDriver: true }).start();
+        Animated.timing(fadeAnim, { toValue: 1, duration: 500, useNativeDriver: true }).start();
       }
     },
     [
       selectedDoor, selectedColor, selectedWindowStyle, dimensions,
-      originalImageUri, setGeneratedImage, fadeAnim,
+      setGeneratedImage, fadeAnim,
     ]
   );
 
   const handleRedo = useCallback(() => {
     setCompositeB64(null);
+    compositeRef.current = null;
     setAiB64(null);
     setAiError(null);
+    setAiDone(false);
     setPhase("compose");
     fadeAnim.setValue(0);
   }, [fadeAnim]);
@@ -178,9 +172,9 @@ export default function VisualizationScreen() {
     );
   }
 
-  // The displayed image: prefer AI result, fall back to composite
-  const displayB64 = aiB64 ?? compositeB64 ?? generatedImageBase64;
-  const isAiResult  = !!aiB64;
+  // The image to display: prefer AI result → composite → cached context value
+  const displayB64  = aiB64 ?? compositeB64 ?? generatedImageBase64;
+  const isAiResult  = !!aiB64 && aiDone;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -190,6 +184,7 @@ export default function VisualizationScreen() {
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
+
         {/* ── COMPOSE phase ── */}
         {phase === "compose" && (
           <>
@@ -216,67 +211,82 @@ export default function VisualizationScreen() {
           </>
         )}
 
-        {/* ── ENHANCING phase — show composite + loading overlay ── */}
-        {phase === "enhancing" && compositeB64 && (
-          <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
-            <View style={[styles.previewCard, { borderColor: colors.border }]}>
-              <View style={styles.enhancingHeader}>
-                <ActivityIndicator color={colors.copper} size="small" />
-                <Text style={[styles.enhancingLabel, { color: colors.copper }]}>
-                  الذكاء الاصطناعي يعالج الصورة…
+        {/* ── ENHANCING phase: always show composite + progress bar (no white screen) ── */}
+        {phase === "enhancing" && (
+          <Animated.View style={[styles.gap16, { opacity: fadeAnim }]}>
+
+            {/* Header */}
+            <View style={[styles.enhancingCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <ActivityIndicator color={colors.copper} size="small" />
+              <View style={styles.enhancingTextCol}>
+                <Text style={[styles.enhancingTitle, { color: colors.foreground }]}>
+                  الذكاء الاصطناعي يحسّن الصورة
+                </Text>
+                <Text style={[styles.enhancingSubtitle, { color: colors.mutedForeground }]}>
+                  يتم مطابقة الإضاءة والظلال والمواد بالصورة الأصلية…
                 </Text>
               </View>
-              <Image
-                source={{ uri: `data:image/jpeg;base64,${compositeB64}` }}
-                style={{
-                  width: compositorWidth,
-                  height: compositorWidth * 0.72,
-                  borderRadius: 14,
-                  opacity: 0.72,
-                }}
-                contentFit="cover"
-              />
-              <Text style={[styles.enhancingHint, { color: colors.mutedForeground }]}>
-                يتم الآن تحسين الصورة لتبدو واقعية بالكامل. قد يستغرق ذلك 15-30 ثانية.
-              </Text>
             </View>
+
+            {/* Always show the composite — never blank */}
+            {(compositeB64 ?? generatedImageBase64) ? (
+              <View style={[styles.previewCard, { borderColor: colors.border }]}>
+                <View style={[styles.processingOverlay, { borderColor: colors.border }]}>
+                  <Text style={[styles.processingBadge, { color: colors.copper, backgroundColor: `${colors.copper}18` }]}>
+                    جارٍ المعالجة…
+                  </Text>
+                </View>
+                <Image
+                  source={{ uri: `data:image/jpeg;base64,${compositeB64 ?? generatedImageBase64}` }}
+                  style={[styles.previewImg, { width: compositorWidth, opacity: 0.65 }]}
+                  contentFit="cover"
+                />
+              </View>
+            ) : null}
+
+            <Text style={[styles.enhancingNote, { color: colors.mutedForeground }]}>
+              قد تستغرق العملية 15–30 ثانية. يمكنك الانتظار أو العودة لاحقاً.
+            </Text>
           </Animated.View>
         )}
 
         {/* ── PREVIEW phase ── */}
         {phase === "preview" && displayB64 && (
-          <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
+          <Animated.View style={[styles.gap16, { opacity: fadeAnim }]}>
 
-            {/* Result quality badge */}
+            {/* Quality badge */}
             {isAiResult ? (
               <View style={[styles.qualityBadge, { backgroundColor: `${colors.copper}18`, borderColor: `${colors.copper}40` }]}>
                 <Ionicons name="sparkles" size={13} color={colors.copper} />
                 <Text style={[styles.qualityText, { color: colors.copper }]}>
-                  صورة واقعية مُعالَجة بالذكاء الاصطناعي
+                  صورة واقعية بالذكاء الاصطناعي
+                </Text>
+              </View>
+            ) : aiError ? (
+              <View style={[styles.qualityBadge, { backgroundColor: "#FF6B3318", borderColor: "#FF6B3340" }]}>
+                <Ionicons name="warning-outline" size={13} color="#FF6B33" />
+                <Text style={[styles.qualityText, { color: "#FF6B33" }]}>
+                  معاينة محلية — تحقق من مفتاح Gemini API
                 </Text>
               </View>
             ) : (
               <View style={[styles.qualityBadge, { backgroundColor: `${colors.mutedForeground}14`, borderColor: `${colors.mutedForeground}30` }]}>
                 <Ionicons name="image-outline" size={13} color={colors.mutedForeground} />
                 <Text style={[styles.qualityText, { color: colors.mutedForeground }]}>
-                  معاينة محلية {aiError ? `(${aiError})` : ""}
+                  معاينة محلية
                 </Text>
               </View>
             )}
 
-            {/* Large preview image */}
+            {/* Main image */}
             <View style={[styles.previewCard, { borderColor: colors.border }]}>
               <Image
                 source={{ uri: `data:image/jpeg;base64,${displayB64}` }}
-                style={{
-                  width: compositorWidth,
-                  height: compositorWidth * 0.72,
-                  borderRadius: 14,
-                }}
+                style={[styles.previewImg, { width: compositorWidth }]}
                 contentFit="cover"
               />
 
-              {/* Before/After comparison row */}
+              {/* Before / After comparison */}
               <View style={styles.compareRow}>
                 <View style={styles.thumbWrapper}>
                   <Image
@@ -294,7 +304,7 @@ export default function VisualizationScreen() {
                 <View style={styles.thumbWrapper}>
                   <Image
                     source={{ uri: `data:image/jpeg;base64,${displayB64}` }}
-                    style={[styles.thumb, { flex: 1 }]}
+                    style={[styles.thumb, styles.thumbAfter]}
                     contentFit="cover"
                   />
                   <Text style={[styles.thumbLabel, { color: colors.copper, fontWeight: "700" }]}>بعد</Text>
@@ -323,7 +333,7 @@ export default function VisualizationScreen() {
               </View>
             </View>
 
-            {/* Primary CTA */}
+            {/* CTA */}
             <TouchableOpacity
               style={[styles.nextBtn, { backgroundColor: colors.copper }]}
               onPress={() => router.push("/(tabs)/recommendation")}
@@ -333,7 +343,7 @@ export default function VisualizationScreen() {
               <Text style={styles.nextBtnText}>التالي — التوصية</Text>
             </TouchableOpacity>
 
-            {/* Secondary: redo */}
+            {/* Redo */}
             <TouchableOpacity
               style={[styles.regenBtn, { borderColor: colors.border }]}
               onPress={handleRedo}
@@ -345,6 +355,23 @@ export default function VisualizationScreen() {
           </Animated.View>
         )}
 
+        {/* Safety net: if somehow phase=preview but no image (shouldn't happen) */}
+        {phase === "preview" && !displayB64 && (
+          <View style={styles.empty}>
+            <Ionicons name="alert-circle-outline" size={40} color={colors.mutedForeground} />
+            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+              لم يتم توليد أي صورة. يرجى المحاولة مرة أخرى.
+            </Text>
+            <TouchableOpacity
+              style={[styles.regenBtn, { borderColor: colors.border, marginTop: 8 }]}
+              onPress={handleRedo}
+            >
+              <Ionicons name="refresh" size={16} color={colors.copper} />
+              <Text style={[styles.regenText, { color: colors.copper }]}>إعادة المحاولة</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {Platform.OS === "web" && <View style={{ height: 40 }} />}
       </ScrollView>
     </View>
@@ -354,8 +381,9 @@ export default function VisualizationScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scroll: { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 32, gap: 14 },
+  gap16: { gap: 16 },
 
-  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16, padding: 40 },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 40 },
   emptyText: { textAlign: "center", writingDirection: "rtl", fontSize: 15 },
 
   instructionRow: { alignItems: "flex-end" },
@@ -373,35 +401,37 @@ const styles = StyleSheet.create({
   },
   qualityText: { fontSize: 12, fontWeight: "600", writingDirection: "rtl" },
 
-  // Enhancing state
-  enhancingHeader: {
-    flexDirection: "row-reverse", alignItems: "center", gap: 8,
-    paddingHorizontal: 16, paddingVertical: 10,
+  // Enhancing card
+  enhancingCard: {
+    flexDirection: "row-reverse", alignItems: "flex-start", gap: 12,
+    borderRadius: 14, borderWidth: 1, padding: 16,
   },
-  enhancingLabel: { fontSize: 13, fontWeight: "700", writingDirection: "rtl" },
-  enhancingHint: {
-    fontSize: 11, textAlign: "center", writingDirection: "rtl",
-    paddingHorizontal: 20, paddingVertical: 10,
-  },
+  enhancingTextCol: { flex: 1, gap: 4 },
+  enhancingTitle: { fontSize: 14, fontWeight: "700", writingDirection: "rtl" },
+  enhancingSubtitle: { fontSize: 12, writingDirection: "rtl", lineHeight: 18 },
+  enhancingNote: { textAlign: "center", writingDirection: "rtl", fontSize: 11 },
 
   // Preview card
-  previewCard: {
-    borderRadius: 16, borderWidth: 1, overflow: "hidden",
+  previewCard: { borderRadius: 16, borderWidth: 1, overflow: "hidden" },
+  previewImg: { height: undefined, aspectRatio: 1 / 0.72, borderRadius: 14 },
+
+  // Processing overlay on composite
+  processingOverlay: {
+    position: "absolute", top: 10, right: 10, zIndex: 10,
+  },
+  processingBadge: {
+    fontSize: 11, fontWeight: "700", paddingHorizontal: 10, paddingVertical: 4,
+    borderRadius: 10, overflow: "hidden", writingDirection: "rtl",
   },
 
   // Comparison
   compareRow: {
-    flexDirection: "row-reverse",
-    alignItems: "center",
-    gap: 8,
-    padding: 12,
+    flexDirection: "row-reverse", alignItems: "center",
+    gap: 8, padding: 12,
   },
-  thumbWrapper: {
-    alignItems: "center", gap: 4,
-  },
-  thumb: {
-    width: 80, height: 54, borderRadius: 8,
-  },
+  thumbWrapper: { alignItems: "center", gap: 4 },
+  thumb: { width: 80, height: 54, borderRadius: 8 },
+  thumbAfter: { width: 120 },
   thumbLabel: { fontSize: 10, writingDirection: "rtl" },
   compareArrow: {
     width: 30, height: 30, borderRadius: 15,
