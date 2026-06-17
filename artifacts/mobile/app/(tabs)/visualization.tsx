@@ -51,7 +51,8 @@ export default function VisualizationScreen() {
   const door = selectedDoor ? getDoorByKey(selectedDoor) : null;
   const colorHex = COLOR_HEX[selectedColor] ?? colors.copper;
 
-  const defaultBox: Box = { xPct: 0.10, yPct: 0.20, wPct: 0.72, hPct: 0.55 };
+  // Default box: centered horizontally, lower-middle of frame — typical garage opening zone
+  const defaultBox: Box = { xPct: 0.20, yPct: 0.35, wPct: 0.58, hPct: 0.46 };
   const initialBox: Box = openingBox
     ? {
         xPct: Math.max(0, Math.min(0.85, openingBox.xPct)),

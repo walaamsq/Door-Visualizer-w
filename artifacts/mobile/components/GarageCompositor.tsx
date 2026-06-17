@@ -163,6 +163,7 @@ export default function GarageCompositor({
   const [box, setBox] = useState<Box>(initialBox);
   const [capturing, setCapturing] = useState(false);
   const [showHandles, setShowHandles] = useState(true);
+  const [showDebug, setShowDebug] = useState(true);
 
   // Mutable refs so PanResponder closures always read latest values
   const boxRef = useRef(box);
@@ -233,10 +234,16 @@ export default function GarageCompositor({
   const blPan = useRef(makeCorner("BL")).current;
   const brPan = useRef(makeCorner("BR")).current;
 
+  // ── Reset ─────────────────────────────────────────────────────────────────
+  const handleReset = useCallback(() => {
+    setBox(initialBox);
+  }, [initialBox]);
+
   // ── Capture ───────────────────────────────────────────────────────────────
   const handleCapture = useCallback(async () => {
     if (!compositorRef.current) return;
     setShowHandles(false);
+    setShowDebug(false);
     setCapturing(true);
 
     // Let React flush the handle-hide before capture
@@ -258,6 +265,7 @@ export default function GarageCompositor({
     } finally {
       setCapturing(false);
       setShowHandles(true);
+      setShowDebug(true);
     }
   }, [onCapture]);
 
@@ -315,8 +323,10 @@ export default function GarageCompositor({
         <View
           style={{
             position: "absolute",
-            left: bx, top: by,
-            width: bw, height: bh,
+            left: bx,
+            top: by,
+            width: bw,
+            height: bh,
             overflow: "hidden",
             shadowColor: "#000",
             shadowOffset: { width: 0, height: 6 },
@@ -332,6 +342,18 @@ export default function GarageCompositor({
             width={bw}
             height={bh}
           />
+          {/* Debug border — visible during editing, hidden on capture */}
+          {showDebug && (
+            <View
+              style={{
+                ...StyleSheet.absoluteFillObject,
+                borderWidth: 3,
+                borderColor: "#00FF88",
+                borderStyle: "solid",
+                pointerEvents: "none",
+              }}
+            />
+          )}
         </View>
 
         {/* Header track shadow */}
@@ -407,22 +429,44 @@ export default function GarageCompositor({
         </Text>
       )}
 
-      {/* ── Capture button ── */}
-      <TouchableOpacity
-        style={[st.captureBtn, { backgroundColor: colors.copper, opacity: capturing ? 0.7 : 1 }]}
-        onPress={handleCapture}
-        disabled={capturing}
-        activeOpacity={0.85}
-      >
-        {capturing ? (
-          <ActivityIndicator color="#fff" size="small" />
-        ) : (
-          <>
-            <Ionicons name="camera" size={20} color="#fff" style={{ marginLeft: 8 }} />
-            <Text style={st.captureBtnText}>توليد المعاينة</Text>
-          </>
-        )}
-      </TouchableOpacity>
+      {/* ── Debug coords label ── */}
+      {showHandles && (
+        <Text style={[st.debugLabel, { color: colors.mutedForeground }]}>
+          🟩 الإطار الأخضر = موضع الباب الفعلي
+          {`  x:${(box.xPct * 100).toFixed(0)}% y:${(box.yPct * 100).toFixed(0)}% w:${(box.wPct * 100).toFixed(0)}% h:${(box.hPct * 100).toFixed(0)}%`}
+        </Text>
+      )}
+
+      {/* ── Buttons row ── */}
+      <View style={st.btnRow}>
+        {/* Reset button */}
+        <TouchableOpacity
+          style={[st.resetBtn, { borderColor: colors.border }]}
+          onPress={handleReset}
+          disabled={capturing}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="refresh" size={16} color={colors.copper} />
+          <Text style={[st.resetBtnText, { color: colors.copper }]}>إعادة تعيين</Text>
+        </TouchableOpacity>
+
+        {/* Capture button */}
+        <TouchableOpacity
+          style={[st.captureBtn, { backgroundColor: colors.copper, opacity: capturing ? 0.7 : 1, flex: 1 }]}
+          onPress={handleCapture}
+          disabled={capturing}
+          activeOpacity={0.85}
+        >
+          {capturing ? (
+            <ActivityIndicator color="#fff" size="small" />
+          ) : (
+            <>
+              <Ionicons name="camera" size={20} color="#fff" style={{ marginLeft: 8 }} />
+              <Text style={st.captureBtnText}>توليد المعاينة</Text>
+            </>
+          )}
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -448,6 +492,33 @@ const st = StyleSheet.create({
     textAlign: "center",
     writingDirection: "rtl",
     marginTop: -4,
+  },
+  debugLabel: {
+    fontSize: 10,
+    textAlign: "center",
+    fontFamily: "monospace",
+    opacity: 0.7,
+    marginTop: -4,
+  },
+  btnRow: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 10,
+  },
+  resetBtn: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 18,
+    borderRadius: 14,
+    borderWidth: 1.5,
+  },
+  resetBtnText: {
+    fontSize: 14,
+    fontWeight: "600",
+    writingDirection: "rtl",
   },
   captureBtn: {
     flexDirection: "row-reverse",
