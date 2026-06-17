@@ -1,8 +1,25 @@
+/**
+ * Visualization screen — never shows a blank white screen.
+ *
+ * Safety layers:
+ *  1. LocalErrorBoundary class — catches ANY render crash, shows Arabic message
+ *  2. MissingDataScreen — shown when image/door data is absent
+ *  3. GarageCompositor is rendered lazily (after mount) so its animated-value
+ *     / gesture setup cannot crash the initial paint
+ *  4. Every nullable value has a concrete fallback before touching the DOM
+ */
+
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  Component,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -14,13 +31,20 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { ProgressHeader } from "@/components/ProgressHeader";
-import GarageCompositor, { type Box } from "@/components/GarageCompositor";
 import { getDoorByKey } from "@/data/doorTypes";
 import { generateDoorVisualization } from "@/services/imageGenerationService";
 
+// ── Lazy import so a Compositor crash never blank-screens the route ────────────
+const GarageCompositor = React.lazy(
+  () => import("@/components/GarageCompositor")
+);
+
+// ── Type shared with GarageCompositor ─────────────────────────────────────────
+interface Box { xPct: number; yPct: number; wPct: number; hPct: number }
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -30,11 +54,244 @@ const COLOR_HEX: Record<string, string> = {
   فضي: "#CFD8DC", أزرق: "#1565C0",
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Local Error Boundary — any crash inside this screen shows Arabic text, never
+// a blank white screen.
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface EBState { crashed: boolean; message: string }
+
+class LocalErrorBoundary extends Component<
+  { children: React.ReactNode },
+  EBState
+> {
+  state: EBState = { crashed: false, message: "" };
+
+  static getDerivedStateFromError(e: unknown): EBState {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { crashed: true, message: msg };
+  }
+
+  render() {
+    if (this.state.crashed) {
+      return (
+        <View style={eb.wrap}>
+          <Ionicons name="alert-circle-outline" size={52} color="#A67C52" />
+          <Text style={eb.title}>حدث خطأ في عرض الشاشة</Text>
+          <Text style={eb.sub}>
+            {
+              "لم يتم العثور على بيانات المعاينة، الرجاء العودة واختيار الصورة والباب مرة أخرى."
+            }
+          </Text>
+          <TouchableOpacity
+            style={eb.btn}
+            onPress={() => this.setState({ crashed: false, message: "" })}
+          >
+            <Text style={eb.btnTxt}>إعادة المحاولة</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const eb = StyleSheet.create({
+  wrap: {
+    flex: 1,
+    backgroundColor: "#0A0A0A",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+    padding: 32,
+  },
+  title: {
+    color: "#F5F0EB",
+    fontSize: 18,
+    fontWeight: "700",
+    textAlign: "center",
+    writingDirection: "rtl",
+  },
+  sub: {
+    color: "#8A7A6A",
+    fontSize: 14,
+    textAlign: "center",
+    writingDirection: "rtl",
+    lineHeight: 22,
+  },
+  btn: {
+    marginTop: 8,
+    backgroundColor: "#A67C52",
+    paddingHorizontal: 28,
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  btnTxt: { color: "#fff", fontWeight: "700", fontSize: 15 },
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MissingDataScreen — shown when the user lands here without completing the
+// wizard. Shows whatever partial data is available plus a clear back button.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function MissingDataScreen({
+  originalImageUri,
+  selectedDoor,
+  selectedColor,
+}: {
+  originalImageUri: string | null;
+  selectedDoor: string | null;
+  selectedColor: string;
+}) {
+  const colors = useColors();
+  const router = useRouter();
+  const door = selectedDoor ? getDoorByKey(selectedDoor) : null;
+
+  return (
+    <View style={[s.container, { backgroundColor: colors.background }]}>
+      <ProgressHeader step={5} title="التصور المرئي" />
+
+      <ScrollView
+        contentContainerStyle={s.scroll}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Main notice */}
+        <View
+          style={[
+            s.noticeBanner,
+            { backgroundColor: `${colors.copper}12`, borderColor: `${colors.copper}30` },
+          ]}
+        >
+          <Ionicons name="information-circle-outline" size={22} color={colors.copper} />
+          <Text style={[s.noticeText, { color: colors.foreground }]}>
+            لم يتم العثور على بيانات المعاينة، الرجاء العودة واختيار الصورة والباب مرة أخرى.
+          </Text>
+        </View>
+
+        {/* Show uploaded image if available */}
+        {originalImageUri ? (
+          <View style={[s.card, { borderColor: colors.border }]}>
+            <Text style={[s.placeholderTxt, { color: colors.mutedForeground }]}>
+              الصورة المرفوعة
+            </Text>
+            <Image
+              source={{ uri: originalImageUri }}
+              style={[s.uploadedImg, { width: SCREEN_WIDTH - 48 }]}
+              contentFit="cover"
+            />
+          </View>
+        ) : (
+          <View
+            style={[
+              s.card,
+              s.uploadPlaceholder,
+              { borderColor: colors.border, backgroundColor: colors.card },
+            ]}
+          >
+            <Ionicons
+              name="image-outline"
+              size={40}
+              color={colors.mutedForeground}
+            />
+            <Text style={[s.placeholderTxt, { color: colors.mutedForeground }]}>
+              لم يتم رفع صورة بعد
+            </Text>
+          </View>
+        )}
+
+        {/* Show door info if available */}
+        {door ? (
+          <View
+            style={[
+              s.card,
+              s.doorInfo,
+              { borderColor: colors.border, backgroundColor: colors.card },
+            ]}
+          >
+            <View
+              style={[
+                s.colorSwatch,
+                {
+                  backgroundColor: COLOR_HEX[selectedColor] ?? "#888",
+                  borderColor: colors.border,
+                },
+              ]}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={[s.doorName, { color: colors.foreground }]}>
+                {door.nameAr}
+              </Text>
+              <Text style={[s.doorColor, { color: colors.mutedForeground }]}>
+                اللون: {selectedColor}
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <View
+            style={[
+              s.card,
+              s.doorInfo,
+              { borderColor: colors.border, backgroundColor: colors.card },
+            ]}
+          >
+            <Ionicons
+              name="cube-outline"
+              size={28}
+              color={colors.mutedForeground}
+            />
+            <Text style={[s.placeholderTxt, { color: colors.mutedForeground }]}>
+              لم يتم اختيار نوع الباب
+            </Text>
+          </View>
+        )}
+
+        {/* Navigation buttons */}
+        {!originalImageUri && (
+          <TouchableOpacity
+            style={[s.primaryBtn, { backgroundColor: colors.copper }]}
+            onPress={() => router.push("/(tabs)/upload")}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="cloud-upload-outline" size={20} color="#fff" style={{ marginLeft: 8 }} />
+            <Text style={s.primaryBtnTxt}>رفع صورة المنزل</Text>
+          </TouchableOpacity>
+        )}
+
+        {originalImageUri && !selectedDoor && (
+          <TouchableOpacity
+            style={[s.primaryBtn, { backgroundColor: colors.copper }]}
+            onPress={() => router.push("/(tabs)/door-selection")}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="grid-outline" size={20} color="#fff" style={{ marginLeft: 8 }} />
+            <Text style={s.primaryBtnTxt}>اختيار نوع الباب</Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          style={[s.secondaryBtn, { borderColor: colors.border }]}
+          onPress={() => router.back()}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="arrow-forward" size={18} color={colors.mutedForeground} />
+          <Text style={[s.secondaryBtnTxt, { color: colors.mutedForeground }]}>
+            العودة للخطوة السابقة
+          </Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Main visualization logic
+// ─────────────────────────────────────────────────────────────────────────────
+
 type Phase = "compose" | "enhancing" | "preview";
 
-export default function VisualizationScreen() {
-  const colors  = useColors();
-  const router  = useRouter();
+function VisualizationInner() {
+  const colors = useColors();
+  const router = useRouter();
   const {
     originalImageUri,
     originalImageBase64,
@@ -47,33 +304,36 @@ export default function VisualizationScreen() {
     setGeneratedImage,
   } = useApp();
 
-  // ── Phase state ────────────────────────────────────────────────────────────
+  // Gate GarageCompositor rendering until after first paint — prevents
+  // animated-value / gesture-setup crashes from showing a blank screen.
+  const [compositorReady, setCompositorReady] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setCompositorReady(true), 60);
+    return () => clearTimeout(t);
+  }, []);
+
   const [phase, setPhase] = useState<Phase>(() =>
     generatedImageBase64 ? "preview" : "compose"
   );
 
-  // compositeB64: local render from GarageCompositor (instant, shown immediately)
-  const compositeRef   = useRef<string | null>(null);
+  const compositeRef = useRef<string | null>(null);
   const [compositeB64, setCompositeB64] = useState<string | null>(null);
-
-  // aiB64: AI-enhanced result (replaces composite when ready; null = use composite)
-  const [aiB64,    setAiB64]    = useState<string | null>(null);
-  const [aiError,  setAiError]  = useState<string | null>(null);
-  const [aiDone,   setAiDone]   = useState<boolean>(false);
-
+  const [aiB64,   setAiB64]   = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiDone,  setAiDone]  = useState(false);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
   const compositorWidth = SCREEN_WIDTH - 24;
   const door     = selectedDoor ? getDoorByKey(selectedDoor) : null;
-  const colorHex = COLOR_HEX[selectedColor] ?? colors.copper;
+  const colorHex = COLOR_HEX[selectedColor ?? "أبيض"] ?? "#DDD";
 
-  // On mount: if a generated image already exists in context, restore preview state
+  // Restore preview if returning to this screen after generation
   useEffect(() => {
     if (generatedImageBase64 && phase === "compose") {
       setAiB64(generatedImageBase64);
       setAiDone(true);
       setPhase("preview");
-      Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: true }).start();
+      fadeAnim.setValue(1);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -88,23 +348,22 @@ export default function VisualizationScreen() {
       }
     : defaultBox;
 
-  // ── Called by GarageCompositor once the local composite is ready ───────────
   const handleCapture = useCallback(
-    async (compositeBase64: string) => {
-      // 1. Immediately store composite and show enhancing UI — no blank screen
-      compositeRef.current = compositeBase64;
-      setCompositeB64(compositeBase64);
+    async (composite: string) => {
+      if (!composite || composite.length < 50) return;
+
+      compositeRef.current = composite;
+      setCompositeB64(composite);
       setAiB64(null);
       setAiError(null);
       setAiDone(false);
       setPhase("enhancing");
       fadeAnim.setValue(0);
       Animated.timing(fadeAnim, { toValue: 1, duration: 350, useNativeDriver: true }).start();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
       if (!selectedDoor || !selectedColor) {
-        // No door selected — just show composite
-        setGeneratedImage(compositeBase64);
+        setGeneratedImage(composite);
         setAiDone(true);
         setPhase("preview");
         return;
@@ -112,36 +371,30 @@ export default function VisualizationScreen() {
 
       try {
         const result = await generateDoorVisualization({
-          // Original house photo as scene base — gives AI full lighting/environment context
           originalImageBase64: originalImageBase64 ?? undefined,
           originalMimeType:    "image/jpeg",
-          // Composite for exact door placement reference
-          compositeBase64,
+          compositeBase64:     composite,
           compositeMimeType:   "image/jpeg",
-          // Selection
-          doorKey:     selectedDoor,
-          color:       selectedColor,
-          windowStyle: selectedWindowStyle ?? "",
-          width:       dimensions?.width  ?? 3.0,
-          height:      dimensions?.height ?? 2.1,
-          // Bounding box so AI knows exact door region as percentages
-          openingBox:  openingBox ?? undefined,
+          doorKey:             selectedDoor,
+          color:               selectedColor,
+          windowStyle:         selectedWindowStyle ?? "",
+          width:               dimensions?.width  ?? 3.0,
+          height:              dimensions?.height ?? 2.1,
+          openingBox:          openingBox ?? undefined,
         });
 
         if (result.base64 && !result.isMock) {
           setAiB64(result.base64);
           setGeneratedImage(result.base64);
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } else {
-          // AI unavailable — save composite as the result
           setAiB64(null);
-          setGeneratedImage(compositeBase64);
+          setGeneratedImage(composite);
           setAiError(result.mockReason ?? null);
         }
       } catch {
-        // Network / unexpected error — fall back to composite silently
         setAiB64(null);
-        setGeneratedImage(compositeBase64);
+        setGeneratedImage(composite);
         setAiError("تعذّر الاتصال بالذكاء الاصطناعي");
       } finally {
         setAiDone(true);
@@ -152,8 +405,7 @@ export default function VisualizationScreen() {
     },
     [
       selectedDoor, selectedColor, selectedWindowStyle, dimensions,
-      originalImageBase64, openingBox,
-      setGeneratedImage, fadeAnim,
+      originalImageBase64, openingBox, setGeneratedImage, fadeAnim,
     ]
   );
 
@@ -167,218 +419,342 @@ export default function VisualizationScreen() {
     fadeAnim.setValue(0);
   }, [fadeAnim]);
 
+  // ── Missing data — show a helpful screen, never blank ─────────────────────
   if (!originalImageUri || !selectedDoor) {
     return (
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <ProgressHeader step={5} title="التصور المرئي" />
-        <View style={styles.empty}>
-          <Ionicons name="alert-circle-outline" size={48} color={colors.mutedForeground} />
-          <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-            لا توجد بيانات كافية. يرجى العودة وإعادة المحاولة.
-          </Text>
-        </View>
-      </View>
+      <MissingDataScreen
+        originalImageUri={originalImageUri}
+        selectedDoor={selectedDoor}
+        selectedColor={selectedColor ?? "أبيض"}
+      />
     );
   }
 
-  // The image to display: prefer AI result → composite → cached context value
-  const displayB64  = aiB64 ?? compositeB64 ?? generatedImageBase64;
-  const isAiResult  = !!aiB64 && aiDone;
+  // displayB64: AI result → local composite → previously saved image
+  const displayB64 = aiB64 ?? compositeB64 ?? generatedImageBase64;
+  const isAiResult = !!aiB64 && aiDone;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View style={[s.container, { backgroundColor: colors.background }]}>
       <ProgressHeader step={5} title="التصور المرئي" />
 
       <ScrollView
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={s.scroll}
         showsVerticalScrollIndicator={false}
       >
 
-        {/* ── COMPOSE phase ── */}
+        {/* ── COMPOSE phase ─────────────────────────────────────────────────── */}
         {phase === "compose" && (
           <>
-            <View style={styles.instructionRow}>
-              <View style={[styles.badge, { backgroundColor: `${colors.copper}18`, borderColor: `${colors.copper}40` }]}>
+            {/* Instruction badge */}
+            <View style={s.rowEnd}>
+              <View
+                style={[
+                  s.badge,
+                  { backgroundColor: `${colors.copper}18`, borderColor: `${colors.copper}40` },
+                ]}
+              >
                 <Ionicons name="move" size={13} color={colors.copper} />
-                <Text style={[styles.badgeText, { color: colors.copper }]}>
-                  {openingBox ? "تم اكتشاف الفتحة تلقائياً" : "اضبط موضع الباب"}
+                <Text style={[s.badgeText, { color: colors.copper }]}>
+                  {openingBox ? "تم اكتشاف الفتحة تلقائياً" : "اضبط موضع الباب بالسحب"}
                 </Text>
               </View>
             </View>
 
-            <GarageCompositor
-              propertyUri={originalImageUri}
-              doorKey={selectedDoor}
-              color={selectedColor}
-              windowStyle={selectedWindowStyle}
-              initialBox={initialBox}
-              containerWidth={compositorWidth}
-              realWidthM={dimensions?.width}
-              realHeightM={dimensions?.height}
-              onCapture={handleCapture}
-            />
+            {/* GarageCompositor — rendered lazily after mount */}
+            {compositorReady ? (
+              <React.Suspense
+                fallback={
+                  <View
+                    style={[
+                      s.compositorPlaceholder,
+                      { width: compositorWidth, backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
+                  >
+                    <ActivityIndicator color={colors.copper} />
+                    <Text style={[s.loadingTxt, { color: colors.mutedForeground }]}>
+                      جارٍ تحميل المحاكي…
+                    </Text>
+                  </View>
+                }
+              >
+                <GarageCompositor
+                  propertyUri={originalImageUri}
+                  doorKey={selectedDoor}
+                  color={selectedColor ?? "أبيض"}
+                  windowStyle={selectedWindowStyle ?? "مسطر"}
+                  initialBox={initialBox}
+                  containerWidth={compositorWidth}
+                  realWidthM={dimensions?.width}
+                  realHeightM={dimensions?.height}
+                  onCapture={handleCapture}
+                />
+              </React.Suspense>
+            ) : (
+              /* Before compositor is ready: show house photo + spinner */
+              <View
+                style={[
+                  s.compositorPlaceholder,
+                  { width: compositorWidth, borderColor: colors.border },
+                ]}
+              >
+                <Image
+                  source={{ uri: originalImageUri }}
+                  style={[StyleSheet.absoluteFill, { borderRadius: 14 }]}
+                  contentFit="cover"
+                />
+                <View style={s.compositorSpinnerOverlay}>
+                  <ActivityIndicator color="#fff" size="small" />
+                  <Text style={s.compositorSpinnerTxt}>جارٍ التحضير…</Text>
+                </View>
+              </View>
+            )}
+
+            {/* Door specs strip */}
+            <View
+              style={[
+                s.specsCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <View style={s.specItem}>
+                <View
+                  style={[
+                    s.colorDot,
+                    { backgroundColor: colorHex, borderColor: colors.border },
+                  ]}
+                />
+                <Text style={[s.specVal, { color: colors.copper }]}>{selectedColor}</Text>
+                <Text style={[s.specLabel, { color: colors.mutedForeground }]}>اللون</Text>
+              </View>
+              <View style={[s.specDivider, { backgroundColor: colors.border }]} />
+              <View style={s.specItem}>
+                <Text style={[s.specVal, { color: colors.copper }]}>{door?.nameAr ?? "—"}</Text>
+                <Text style={[s.specLabel, { color: colors.mutedForeground }]}>النوع</Text>
+              </View>
+              <View style={[s.specDivider, { backgroundColor: colors.border }]} />
+              <View style={s.specItem}>
+                <Text style={[s.specVal, { color: colors.copper }]}>
+                  {dimensions?.width ?? "—"}م × {dimensions?.height ?? "—"}م
+                </Text>
+                <Text style={[s.specLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
+              </View>
+            </View>
           </>
         )}
 
-        {/* ── ENHANCING phase: always show composite + progress bar (no white screen) ── */}
+        {/* ── ENHANCING phase — composite always visible, never blank ─────── */}
         {phase === "enhancing" && (
-          <Animated.View style={[styles.gap16, { opacity: fadeAnim }]}>
-
-            {/* Header */}
-            <View style={[styles.enhancingCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Animated.View style={[s.gap16, { opacity: fadeAnim }]}>
+            {/* Loading card */}
+            <View
+              style={[
+                s.enhancingCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
               <ActivityIndicator color={colors.copper} size="small" />
-              <View style={styles.enhancingTextCol}>
-                <Text style={[styles.enhancingTitle, { color: colors.foreground }]}>
-                  الذكاء الاصطناعي يحسّن الصورة
+              <View style={s.enhancingTextCol}>
+                <Text style={[s.enhancingTitle, { color: colors.foreground }]}>
+                  الذكاء الاصطناعي يُولّد الصورة الواقعية
                 </Text>
-                <Text style={[styles.enhancingSubtitle, { color: colors.mutedForeground }]}>
-                  يتم مطابقة الإضاءة والظلال والمواد بالصورة الأصلية…
+                <Text style={[s.enhancingSub, { color: colors.mutedForeground }]}>
+                  مطابقة الإضاءة والظلال والمواد مع الصورة الأصلية…
                 </Text>
               </View>
             </View>
 
-            {/* Always show the composite — never blank */}
-            {(compositeB64 ?? generatedImageBase64) ? (
-              <View style={[styles.previewCard, { borderColor: colors.border }]}>
-                <View style={[styles.processingOverlay, { borderColor: colors.border }]}>
-                  <Text style={[styles.processingBadge, { color: colors.copper, backgroundColor: `${colors.copper}18` }]}>
+            {/* Always show composite preview */}
+            {(compositeB64 ?? generatedImageBase64) && (
+              <View style={[s.previewCard, { borderColor: colors.border }]}>
+                <Image
+                  source={{
+                    uri: `data:image/jpeg;base64,${compositeB64 ?? generatedImageBase64}`,
+                  }}
+                  style={[s.previewImg, { width: compositorWidth, opacity: 0.6 }]}
+                  contentFit="cover"
+                />
+                <View style={s.processingBadgeWrap}>
+                  <ActivityIndicator color={colors.copper} size="small" />
+                  <Text style={[s.processingBadgeText, { color: colors.copper }]}>
                     جارٍ المعالجة…
                   </Text>
                 </View>
+              </View>
+            )}
+
+            {/* Fallback if no composite yet */}
+            {!(compositeB64 ?? generatedImageBase64) && (
+              <View style={[s.previewCard, { borderColor: colors.border }]}>
                 <Image
-                  source={{ uri: `data:image/jpeg;base64,${compositeB64 ?? generatedImageBase64}` }}
-                  style={[styles.previewImg, { width: compositorWidth, opacity: 0.65 }]}
+                  source={{ uri: originalImageUri }}
+                  style={[s.previewImg, { width: compositorWidth, opacity: 0.5 }]}
                   contentFit="cover"
                 />
               </View>
-            ) : null}
+            )}
 
-            <Text style={[styles.enhancingNote, { color: colors.mutedForeground }]}>
-              قد تستغرق العملية 15–30 ثانية. يمكنك الانتظار أو العودة لاحقاً.
+            <Text style={[s.enhancingNote, { color: colors.mutedForeground }]}>
+              قد تستغرق العملية 15–30 ثانية
             </Text>
           </Animated.View>
         )}
 
-        {/* ── PREVIEW phase ── */}
-        {phase === "preview" && displayB64 && (
-          <Animated.View style={[styles.gap16, { opacity: fadeAnim }]}>
-
+        {/* ── PREVIEW phase ─────────────────────────────────────────────────── */}
+        {phase === "preview" && (
+          <Animated.View style={[s.gap16, { opacity: fadeAnim }]}>
             {/* Quality badge */}
             {isAiResult ? (
-              <View style={[styles.qualityBadge, { backgroundColor: `${colors.copper}18`, borderColor: `${colors.copper}40` }]}>
+              <View
+                style={[
+                  s.qualityBadge,
+                  { backgroundColor: `${colors.copper}18`, borderColor: `${colors.copper}40` },
+                ]}
+              >
                 <Ionicons name="sparkles" size={13} color={colors.copper} />
-                <Text style={[styles.qualityText, { color: colors.copper }]}>
+                <Text style={[s.qualityText, { color: colors.copper }]}>
                   صورة واقعية بالذكاء الاصطناعي
                 </Text>
               </View>
             ) : aiError ? (
-              <View style={[styles.qualityBadge, { backgroundColor: "#FF6B3318", borderColor: "#FF6B3340" }]}>
+              <View
+                style={[
+                  s.qualityBadge,
+                  { backgroundColor: "#FF6B3318", borderColor: "#FF6B3340" },
+                ]}
+              >
                 <Ionicons name="warning-outline" size={13} color="#FF6B33" />
-                <Text style={[styles.qualityText, { color: "#FF6B33" }]}>
-                  معاينة محلية — تحقق من مفتاح Gemini API
+                <Text style={[s.qualityText, { color: "#FF6B33" }]}>
+                  معاينة محلية — خدمة الذكاء الاصطناعي غير متاحة حالياً
                 </Text>
               </View>
             ) : (
-              <View style={[styles.qualityBadge, { backgroundColor: `${colors.mutedForeground}14`, borderColor: `${colors.mutedForeground}30` }]}>
+              <View
+                style={[
+                  s.qualityBadge,
+                  {
+                    backgroundColor: `${colors.mutedForeground}14`,
+                    borderColor: `${colors.mutedForeground}30`,
+                  },
+                ]}
+              >
                 <Ionicons name="image-outline" size={13} color={colors.mutedForeground} />
-                <Text style={[styles.qualityText, { color: colors.mutedForeground }]}>
+                <Text style={[s.qualityText, { color: colors.mutedForeground }]}>
                   معاينة محلية
                 </Text>
               </View>
             )}
 
-            {/* Main image */}
-            <View style={[styles.previewCard, { borderColor: colors.border }]}>
-              <Image
-                source={{ uri: `data:image/jpeg;base64,${displayB64}` }}
-                style={[styles.previewImg, { width: compositorWidth }]}
-                contentFit="cover"
-              />
+            {/* Main preview image or fallback */}
+            <View style={[s.previewCard, { borderColor: colors.border }]}>
+              {displayB64 ? (
+                <Image
+                  source={{ uri: `data:image/jpeg;base64,${displayB64}` }}
+                  style={[s.previewImg, { width: compositorWidth }]}
+                  contentFit="cover"
+                />
+              ) : (
+                <Image
+                  source={{ uri: originalImageUri }}
+                  style={[s.previewImg, { width: compositorWidth }]}
+                  contentFit="cover"
+                />
+              )}
 
-              {/* Before / After comparison */}
-              <View style={styles.compareRow}>
-                <View style={styles.thumbWrapper}>
+              {/* Before / After comparison row */}
+              <View style={s.compareRow}>
+                <View style={s.thumbWrap}>
                   <Image
                     source={{ uri: originalImageUri }}
-                    style={styles.thumb}
+                    style={s.thumb}
                     contentFit="cover"
                   />
-                  <Text style={[styles.thumbLabel, { color: colors.mutedForeground }]}>قبل</Text>
+                  <Text style={[s.thumbLabel, { color: colors.mutedForeground }]}>قبل</Text>
                 </View>
 
-                <View style={[styles.compareArrow, { backgroundColor: `${colors.copper}18` }]}>
+                <View
+                  style={[s.compareArrow, { backgroundColor: `${colors.copper}18` }]}
+                >
                   <Ionicons name="arrow-back" size={16} color={colors.copper} />
                 </View>
 
-                <View style={styles.thumbWrapper}>
-                  <Image
-                    source={{ uri: `data:image/jpeg;base64,${displayB64}` }}
-                    style={[styles.thumb, styles.thumbAfter]}
-                    contentFit="cover"
-                  />
-                  <Text style={[styles.thumbLabel, { color: colors.copper, fontWeight: "700" }]}>بعد</Text>
+                <View style={s.thumbWrap}>
+                  {displayB64 ? (
+                    <Image
+                      source={{ uri: `data:image/jpeg;base64,${displayB64}` }}
+                      style={[s.thumb, s.thumbAfter]}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <Image
+                      source={{ uri: originalImageUri }}
+                      style={[s.thumb, s.thumbAfter]}
+                      contentFit="cover"
+                    />
+                  )}
+                  <Text
+                    style={[
+                      s.thumbLabel,
+                      { color: colors.copper, fontWeight: "700" },
+                    ]}
+                  >
+                    بعد
+                  </Text>
                 </View>
               </View>
             </View>
 
             {/* Specs strip */}
-            <View style={[styles.specsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.specItem}>
-                <View style={[styles.colorDot, { backgroundColor: colorHex, borderColor: colors.border }]} />
-                <Text style={[styles.specVal, { color: colors.copper }]}>{selectedColor}</Text>
-                <Text style={[styles.specLabel, { color: colors.mutedForeground }]}>اللون</Text>
+            <View
+              style={[
+                s.specsCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <View style={s.specItem}>
+                <View
+                  style={[
+                    s.colorDot,
+                    { backgroundColor: colorHex, borderColor: colors.border },
+                  ]}
+                />
+                <Text style={[s.specVal, { color: colors.copper }]}>{selectedColor}</Text>
+                <Text style={[s.specLabel, { color: colors.mutedForeground }]}>اللون</Text>
               </View>
-              <View style={[styles.specDivider, { backgroundColor: colors.border }]} />
-              <View style={styles.specItem}>
-                <Text style={[styles.specVal, { color: colors.copper }]}>{door?.nameAr}</Text>
-                <Text style={[styles.specLabel, { color: colors.mutedForeground }]}>النوع</Text>
+              <View style={[s.specDivider, { backgroundColor: colors.border }]} />
+              <View style={s.specItem}>
+                <Text style={[s.specVal, { color: colors.copper }]}>{door?.nameAr ?? "—"}</Text>
+                <Text style={[s.specLabel, { color: colors.mutedForeground }]}>النوع</Text>
               </View>
-              <View style={[styles.specDivider, { backgroundColor: colors.border }]} />
-              <View style={styles.specItem}>
-                <Text style={[styles.specVal, { color: colors.copper }]}>
+              <View style={[s.specDivider, { backgroundColor: colors.border }]} />
+              <View style={s.specItem}>
+                <Text style={[s.specVal, { color: colors.copper }]}>
                   {dimensions?.width ?? "—"}م × {dimensions?.height ?? "—"}م
                 </Text>
-                <Text style={[styles.specLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
+                <Text style={[s.specLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
               </View>
             </View>
 
-            {/* CTA */}
+            {/* Regenerate button */}
             <TouchableOpacity
-              style={[styles.nextBtn, { backgroundColor: colors.copper }]}
+              style={[s.regenBtn, { borderColor: `${colors.copper}60`, backgroundColor: `${colors.copper}10` }]}
+              onPress={handleRedo}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="refresh" size={16} color={colors.copper} />
+              <Text style={[s.regenTxt, { color: colors.copper }]}>توليد المعاينة مرة أخرى</Text>
+            </TouchableOpacity>
+
+            {/* Next CTA */}
+            <TouchableOpacity
+              style={[s.nextBtn, { backgroundColor: colors.copper }]}
               onPress={() => router.push("/(tabs)/recommendation")}
               activeOpacity={0.85}
             >
               <Ionicons name="arrow-back" size={22} color="#fff" style={{ marginLeft: 8 }} />
-              <Text style={styles.nextBtnText}>التالي — التوصية</Text>
-            </TouchableOpacity>
-
-            {/* Redo */}
-            <TouchableOpacity
-              style={[styles.regenBtn, { borderColor: colors.border }]}
-              onPress={handleRedo}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="create-outline" size={16} color={colors.mutedForeground} />
-              <Text style={[styles.regenText, { color: colors.mutedForeground }]}>إعادة ضبط موضع الباب</Text>
+              <Text style={s.nextBtnTxt}>التالي — التوصية</Text>
             </TouchableOpacity>
           </Animated.View>
-        )}
-
-        {/* Safety net: if somehow phase=preview but no image (shouldn't happen) */}
-        {phase === "preview" && !displayB64 && (
-          <View style={styles.empty}>
-            <Ionicons name="alert-circle-outline" size={40} color={colors.mutedForeground} />
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-              لم يتم توليد أي صورة. يرجى المحاولة مرة أخرى.
-            </Text>
-            <TouchableOpacity
-              style={[styles.regenBtn, { borderColor: colors.border, marginTop: 8 }]}
-              onPress={handleRedo}
-            >
-              <Ionicons name="refresh" size={16} color={colors.copper} />
-              <Text style={[styles.regenText, { color: colors.copper }]}>إعادة المحاولة</Text>
-            </TouchableOpacity>
-          </View>
         )}
 
         {Platform.OS === "web" && <View style={{ height: 40 }} />}
@@ -387,89 +763,230 @@ export default function VisualizationScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+// ─────────────────────────────────────────────────────────────────────────────
+// Exported default — always wrapped in the local error boundary
+// ─────────────────────────────────────────────────────────────────────────────
+
+export default function VisualizationScreen() {
+  return (
+    <LocalErrorBoundary>
+      <VisualizationInner />
+    </LocalErrorBoundary>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Styles
+// ─────────────────────────────────────────────────────────────────────────────
+
+const s = StyleSheet.create({
   container: { flex: 1 },
   scroll: { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 32, gap: 14 },
   gap16: { gap: 16 },
 
-  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 40 },
-  emptyText: { textAlign: "center", writingDirection: "rtl", fontSize: 15 },
+  // ── Missing data screen
+  noticeBanner: {
+    flexDirection: "row-reverse",
+    alignItems: "flex-start",
+    gap: 10,
+    padding: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 22,
+    writingDirection: "rtl",
+    textAlign: "right",
+  },
+  card: { borderRadius: 16, borderWidth: 1, overflow: "hidden" },
+  uploadedImg: { height: undefined, aspectRatio: 1 / 0.65, borderRadius: 14 },
+  uploadPlaceholder: {
+    height: 180,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  placeholderTxt: { fontSize: 14, writingDirection: "rtl" },
+  doorInfo: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 12,
+    padding: 16,
+  },
+  colorSwatch: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  doorName: { fontSize: 15, fontWeight: "700", writingDirection: "rtl" },
+  doorColor: { fontSize: 12, writingDirection: "rtl", marginTop: 2 },
 
-  instructionRow: { alignItems: "flex-end" },
+  // ── Badges / instructions
+  rowEnd: { alignItems: "flex-end" },
   badge: {
-    flexDirection: "row-reverse", alignItems: "center", gap: 6,
-    borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
   },
   badgeText: { fontSize: 12, fontWeight: "600" },
 
-  // Quality badge
   qualityBadge: {
-    flexDirection: "row-reverse", alignItems: "center", gap: 6,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 6,
     alignSelf: "flex-end",
-    borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5,
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
   },
   qualityText: { fontSize: 12, fontWeight: "600", writingDirection: "rtl" },
 
-  // Enhancing card
+  // ── Compositor placeholder (shown while lazy-loading)
+  compositorPlaceholder: {
+    height: 260,
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  compositorSpinnerOverlay: {
+    position: "absolute",
+    bottom: 16,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 8,
+  },
+  compositorSpinnerTxt: {
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: "600",
+    writingDirection: "rtl",
+  },
+  loadingTxt: { fontSize: 13, writingDirection: "rtl" },
+
+  // ── Enhancing phase
   enhancingCard: {
-    flexDirection: "row-reverse", alignItems: "flex-start", gap: 12,
-    borderRadius: 14, borderWidth: 1, padding: 16,
+    flexDirection: "row-reverse",
+    alignItems: "flex-start",
+    gap: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 16,
   },
   enhancingTextCol: { flex: 1, gap: 4 },
   enhancingTitle: { fontSize: 14, fontWeight: "700", writingDirection: "rtl" },
-  enhancingSubtitle: { fontSize: 12, writingDirection: "rtl", lineHeight: 18 },
-  enhancingNote: { textAlign: "center", writingDirection: "rtl", fontSize: 11 },
+  enhancingSub:   { fontSize: 12, writingDirection: "rtl", lineHeight: 18 },
+  enhancingNote:  { textAlign: "center", writingDirection: "rtl", fontSize: 11 },
 
-  // Preview card
+  // ── Preview card
   previewCard: { borderRadius: 16, borderWidth: 1, overflow: "hidden" },
-  previewImg: { height: undefined, aspectRatio: 1 / 0.72, borderRadius: 14 },
+  previewImg:  { height: undefined, aspectRatio: 1 / 0.72, borderRadius: 14 },
 
-  // Processing overlay on composite
-  processingOverlay: {
-    position: "absolute", top: 10, right: 10, zIndex: 10,
+  processingBadgeWrap: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 20,
   },
-  processingBadge: {
-    fontSize: 11, fontWeight: "700", paddingHorizontal: 10, paddingVertical: 4,
-    borderRadius: 10, overflow: "hidden", writingDirection: "rtl",
-  },
+  processingBadgeText: { fontSize: 11, fontWeight: "700" },
 
-  // Comparison
+  // ── Comparison
   compareRow: {
-    flexDirection: "row-reverse", alignItems: "center",
-    gap: 8, padding: 12,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
   },
-  thumbWrapper: { alignItems: "center", gap: 4 },
-  thumb: { width: 80, height: 54, borderRadius: 8 },
-  thumbAfter: { width: 120 },
-  thumbLabel: { fontSize: 10, writingDirection: "rtl" },
+  thumbWrap:   { alignItems: "center", gap: 4 },
+  thumb:       { width: 80,  height: 54, borderRadius: 8 },
+  thumbAfter:  { width: 120 },
+  thumbLabel:  { fontSize: 10, writingDirection: "rtl" },
   compareArrow: {
-    width: 30, height: 30, borderRadius: 15,
-    alignItems: "center", justifyContent: "center",
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
-  // Specs
+  // ── Specs strip
   specsCard: {
-    borderRadius: 14, padding: 14, borderWidth: 1,
-    flexDirection: "row-reverse", alignItems: "center",
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    flexDirection: "row-reverse",
+    alignItems: "center",
   },
-  specItem: { flex: 1, alignItems: "center", gap: 4 },
-  specLabel: { fontSize: 10, writingDirection: "rtl" },
-  specVal: { fontSize: 13, fontWeight: "700", textAlign: "center", writingDirection: "rtl" },
+  specItem:    { flex: 1, alignItems: "center", gap: 4 },
+  specLabel:   { fontSize: 10, writingDirection: "rtl" },
+  specVal:     { fontSize: 13, fontWeight: "700", textAlign: "center", writingDirection: "rtl" },
   specDivider: { width: 1, height: 32, marginHorizontal: 6 },
-  colorDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1 },
+  colorDot:    { width: 18, height: 18, borderRadius: 9, borderWidth: 1 },
 
-  // Buttons
-  nextBtn: {
-    flexDirection: "row-reverse", alignItems: "center", justifyContent: "center",
-    gap: 10, paddingVertical: 20, borderRadius: 16,
-    shadowColor: "#A67C52", shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35, shadowRadius: 10, elevation: 8,
+  // ── Buttons
+  primaryBtn: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 18,
+    borderRadius: 14,
   },
-  nextBtnText: { color: "#fff", fontSize: 18, fontWeight: "700", writingDirection: "rtl" },
+  primaryBtnTxt: { color: "#fff", fontSize: 16, fontWeight: "700", writingDirection: "rtl" },
+
+  secondaryBtn: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  secondaryBtnTxt: { fontSize: 14, writingDirection: "rtl" },
+
+  nextBtn: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    paddingVertical: 20,
+    borderRadius: 16,
+    shadowColor: "#A67C52",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  nextBtnTxt: { color: "#fff", fontSize: 18, fontWeight: "700", writingDirection: "rtl" },
 
   regenBtn: {
-    flexDirection: "row-reverse", alignItems: "center", justifyContent: "center",
-    gap: 8, paddingVertical: 12, borderRadius: 12, borderWidth: 1,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
   },
-  regenText: { fontSize: 13, writingDirection: "rtl" },
+  regenTxt: { fontSize: 14, fontWeight: "600", writingDirection: "rtl" },
 });
