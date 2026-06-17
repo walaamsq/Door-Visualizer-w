@@ -25,14 +25,36 @@ All screens inside `app/(tabs)/`, routed via Stack layout.
 - `PremiumCard` style prop changed to `StyleProp<ViewStyle>` (accepts arrays)
 
 ## Gemini API Calls
-- **Analysis**: `gemini-2.5-flash` vision — pass base64 image, returns JSON `{width, height, openingType, confidence, xPct, yPct, wPct, hPct}`. Box fields are image-fraction percentages (0..1).
+- **Analysis**: `gemini-2.5-flash` vision — full `AnalysisResult`: `{garageDetected, width, height, openingType, houseStyle, facadeColor, recommendedDoorKey, arabicExplanation, confidence, box:{xPct,yPct,wPct,hPct}|null}`
 - **Recommendation**: `gemini-2.5-flash` text — returns JSON `{recommendation, score}`
 - Key from `EXPO_PUBLIC_GEMINI_API_KEY` (works because Expo bundles it at build time)
 - **Never use the API server for image generation** — server cannot read `EXPO_PUBLIC_` env vars at runtime
+- `recommendedDoorKey` must be one of: `sectional | panorama | roll | sliding` — prompt explicitly enforces this
 
-## Context state
-- `openingBox: OpeningBox | null` — set by analysis.tsx after Gemini detects the box; used as `initialBox` in GarageCompositor
+## Context state (AppContext)
+- `dimensions: DimAnalysis|null` — `{width, height, openingType}` from analysis
+- `openingBox: OpeningBox|null` — `{xPct,yPct,wPct,hPct}` (fractions 0..1) from Gemini, used as `initialBox` in GarageCompositor
+- `analysisDetails: AnalysisDetails|null` — `{houseStyle, facadeColor, arabicExplanation, aiRecommendedDoor, confidence, garageDetected}`
 - `generatedImageBase64` — the captured composite; drives the BeforeAfterSlider in visualization.tsx
+
+## Analysis Screen design
+- Shows house photo with "تم اكتشاف الكراج" badge (green/red depending on `garageDetected`)
+- AI tag + confidence percentage badge
+- Dark card with big dimension numbers (العرض / الارتفاع / نوع الفتحة) + inline "تعديل الأبعاد يدوياً" button
+- House style + facade color info row
+- Arabic AI explanation card
+- Recommended door card with features
+- "اعتماد والمتابعة" → saves all to context → navigates to door-selection
+- No modal for initial results (inline display); modal only for manual dimension editing
+
+## Door-selection Screen
+- Reads `analysisDetails.aiRecommendedDoor` from context → shows copper badge "موصى به بالذكاء الاصطناعي"
+- Auto-pre-selects the AI recommended door if no manual selection exists
+- Heading changed to "الأبواب المناسبة لمقاس كراجك" (per spec)
+
+## Key Arabic labels (per spec)
+- Visualization compositor button: "توليد المعاينة"
+- Visualization preview subtitle: "المعاينة المولّدة"
 
 ## Brand Colors (Albarak)
 - Primary/Copper: `#A67C52`

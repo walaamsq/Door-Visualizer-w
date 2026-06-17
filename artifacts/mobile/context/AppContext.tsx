@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useContext, useState, useCallback } from "react";
 import type { OpeningBox } from "@/services/gemini";
 
@@ -8,6 +7,15 @@ export interface DimAnalysis {
   width: number;
   height: number;
   openingType: string;
+}
+
+export interface AnalysisDetails {
+  houseStyle: string;
+  facadeColor: string;
+  arabicExplanation: string;
+  aiRecommendedDoor: string;
+  confidence: number;
+  garageDetected: boolean;
 }
 
 export interface PriceBreakdown {
@@ -22,6 +30,7 @@ export interface AppState {
   originalImageBase64: string | null;
   dimensions: DimAnalysis | null;
   openingBox: OpeningBox | null;
+  analysisDetails: AnalysisDetails | null;
   selectedDoor: string | null;
   selectedColor: string;
   selectedWindowStyle: string;
@@ -37,6 +46,7 @@ interface AppContextValue extends AppState {
   setOriginalImage: (uri: string, base64: string) => void;
   setDimensions: (d: DimAnalysis) => void;
   setOpeningBox: (box: OpeningBox) => void;
+  setAnalysisDetails: (details: AnalysisDetails) => void;
   setSelectedDoor: (key: string) => void;
   setSelectedColor: (c: string) => void;
   setSelectedWindowStyle: (s: string) => void;
@@ -53,6 +63,7 @@ const initialState: AppState = {
   originalImageBase64: null,
   dimensions: null,
   openingBox: null,
+  analysisDetails: null,
   selectedDoor: null,
   selectedColor: "أبيض",
   selectedWindowStyle: "مسطر",
@@ -79,6 +90,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setOpeningBox = useCallback((box: OpeningBox) => {
     setState((prev) => ({ ...prev, openingBox: box }));
+  }, []);
+
+  const setAnalysisDetails = useCallback((details: AnalysisDetails) => {
+    setState((prev) => ({ ...prev, analysisDetails: details }));
   }, []);
 
   const setSelectedDoor = useCallback((key: string) => {
@@ -124,6 +139,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setOriginalImage,
         setDimensions,
         setOpeningBox,
+        setAnalysisDetails,
         setSelectedDoor,
         setSelectedColor,
         setSelectedWindowStyle,

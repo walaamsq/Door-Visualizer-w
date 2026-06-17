@@ -133,7 +133,7 @@ export default function VisualizationScreen() {
         {phase === "preview" && capturedBase64 && (
           <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
             <Text style={[styles.previewHint, { color: colors.mutedForeground }]}>
-              معاينة واقعية على منزلك الفعلي — اسحب للمقارنة
+              المعاينة المولّدة — اسحب للمقارنة مع الصورة الأصلية
             </Text>
 
             <BeforeAfterSlider

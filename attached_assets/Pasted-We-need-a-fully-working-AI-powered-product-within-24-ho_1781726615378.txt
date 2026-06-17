@@ -1,0 +1,77 @@
+We need a fully working AI-powered product within 24 hours.
+
+Do not build a simple mockup.
+
+Build a professional Arabic RTL mobile-first app called InSite.
+
+Use the current Replit project and complete it.
+
+AI system requirements:
+
+1. Gemini Vision Analysis
+Use Gemini API as the AI brain.
+When the user uploads a garage image, Gemini must analyze it and return:
+- garage detected: true/false
+- estimated garage width in meters
+- estimated garage height in meters
+- house style
+- facade color
+- recommended garage door type
+- confidence score
+- Arabic explanation
+
+Return structured JSON.
+
+2. Computer Vision Detection
+Use Computer Vision / image processing to detect or estimate the garage opening box:
+- x
+- y
+- width
+- height
+
+If automatic detection is not perfect, show the detected box and allow the user to adjust it manually.
+
+3. Generated Preview Engine
+When the user clicks "توليد المعاينة":
+- take the uploaded garage photo
+- take the selected door image/design
+- take the detected opening box
+- place the selected door exactly inside the garage opening
+- resize it to match the detected opening
+- apply shadow, brightness, contrast, and blending
+- export/show the result as one generated final preview image
+
+The result must not be empty.
+The result must not be the original image unchanged.
+The result must not be a random garage image.
+The result must show the selected door installed on the user's uploaded image.
+
+4. Door Recommendation
+Use AI measurements + catalog data to recommend suitable doors:
+- باب رول عادي
+- باب أمريكي شرائح
+- باب بانوراما
+
+5. Pricing Engine
+Calculate:
+base price + color + handle + glass + frame + installation
+
+6. Quotation Request
+Save request locally and show Arabic success message.
+
+Arabic UI labels:
+- ارفع صورة الكراج
+- تحليل الصورة بالذكاء الاصطناعي
+- تم اكتشاف فتحة الكراج
+- المقاس التقديري
+- الأبواب المناسبة لمقاس كراجك
+- توليد المعاينة
+- المعاينة المولّدة
+- السعر التقديري
+- إرسال طلب عرض السعر
+
+Important:
+This must work today.
+If true diffusion image generation is unavailable, use advanced computer vision image compositing, but present it as a generated preview.
+Do not block the app if Gemini fails; show fallback values and manual adjustment.
+Make the product look professional and hackathon-ready.

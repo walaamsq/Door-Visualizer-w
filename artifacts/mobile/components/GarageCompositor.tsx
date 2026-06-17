@@ -419,7 +419,7 @@ export default function GarageCompositor({
         ) : (
           <>
             <Ionicons name="camera" size={20} color="#fff" style={{ marginLeft: 8 }} />
-            <Text style={st.captureBtnText}>التقط المعاينة النهائية</Text>
+            <Text style={st.captureBtnText}>توليد المعاينة</Text>
           </>
         )}
       </TouchableOpacity>
