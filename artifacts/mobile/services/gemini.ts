@@ -130,7 +130,7 @@ export async function generateDoorVisualization(
   };
 
   const response = await fetch(
-    `${BASE_URL}/models/gemini-2.0-flash-exp:generateContent?key=${key}`,
+    `${BASE_URL}/models/gemini-2.0-flash-preview-image-generation:generateContent?key=${key}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
