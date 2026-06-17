@@ -1,6 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -18,6 +17,7 @@ import { useApp } from "@/context/AppContext";
 import { ProgressHeader } from "@/components/ProgressHeader";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
+import DoorVisualizer from "@/components/DoorVisualizer";
 import { generateDoorVisualization } from "@/services/imageGenerationService";
 import { getDoorByKey } from "@/data/doorTypes";
 
@@ -130,61 +130,42 @@ export default function VisualizationScreen() {
         )}
 
         {/* ── Mock / fallback visualization ── */}
-        {!loading && isMock && (
+        {!loading && isMock && originalImageUri && door && dimensions && (
           <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
-            {/* Original property image */}
-            {originalImageUri && (
-              <View style={styles.imageWrapper}>
-                <Image
-                  source={{ uri: originalImageUri }}
-                  style={[styles.propertyImage, { borderRadius: 16 }]}
-                  contentFit="cover"
-                />
-                {/* Door overlay badge */}
-                <View style={[styles.overlayBadge, { backgroundColor: `${colors.copper}E6` }]}>
-                  <Ionicons name="construct-outline" size={14} color="#fff" />
-                  <Text style={styles.overlayBadgeText}>نموذج توضيحي</Text>
-                </View>
+            <Text style={[styles.sliderHint, { color: colors.mutedForeground }]}>
+              تصور الباب على عقارك
+            </Text>
+
+            {/* Rendered door on property photo */}
+            <DoorVisualizer
+              propertyUri={originalImageUri}
+              doorKey={selectedDoor ?? "sectional"}
+              color={selectedColor}
+              windowStyle={selectedWindowStyle}
+              width={dimensions.width}
+              height={dimensions.height}
+              containerWidth={sliderWidth}
+            />
+
+            {/* Specs */}
+            <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.infoRow}>
+                <View style={[styles.colorSwatchSmall, { backgroundColor: colorHex, borderColor: colors.border }]} />
+                <Text style={[styles.infoValue, { color: colors.copper }]}>{selectedColor}</Text>
+                <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>اللون</Text>
               </View>
-            )}
-
-            {/* Mock reason banner */}
-            {mockReason && (
-              <View style={[styles.infoBanner, { backgroundColor: `${colors.copper}12`, borderColor: `${colors.copper}30` }]}>
-                <Ionicons name="information-circle-outline" size={16} color={colors.copper} />
-                <Text style={[styles.infoBannerText, { color: colors.copper }]}>{mockReason}</Text>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={styles.infoRow}>
+                <Text style={[styles.infoValue, { color: colors.copper }]}>{door?.nameAr}</Text>
+                <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>النوع</Text>
               </View>
-            )}
-
-            {/* Door preview card */}
-            <View style={[styles.mockCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.mockCardTitle, { color: colors.foreground }]}>معاينة الباب المختار</Text>
-
-              <View style={styles.mockRow}>
-                <View style={styles.mockItem}>
-                  <View style={[styles.colorSwatch, { backgroundColor: colorHex, borderColor: colors.border }]} />
-                  <Text style={[styles.mockLabel, { color: colors.mutedForeground }]}>اللون</Text>
-                  <Text style={[styles.mockValue, { color: colors.foreground }]}>{selectedColor}</Text>
-                </View>
-                <View style={[styles.mockDivider, { backgroundColor: colors.border }]} />
-                <View style={styles.mockItem}>
-                  <Ionicons name="cube-outline" size={28} color={colors.copper} />
-                  <Text style={[styles.mockLabel, { color: colors.mutedForeground }]}>النوع</Text>
-                  <Text style={[styles.mockValue, { color: colors.foreground }]}>{door?.nameAr ?? "-"}</Text>
-                </View>
-                <View style={[styles.mockDivider, { backgroundColor: colors.border }]} />
-                <View style={styles.mockItem}>
-                  <Ionicons name="resize-outline" size={28} color={colors.copper} />
-                  <Text style={[styles.mockLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
-                  <Text style={[styles.mockValue, { color: colors.foreground }]}>
-                    {dimensions?.width}م × {dimensions?.height}م
-                  </Text>
-                </View>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={styles.infoRow}>
+                <Text style={[styles.infoValue, { color: colors.copper }]}>
+                  {dimensions?.width}م × {dimensions?.height}م
+                </Text>
+                <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
               </View>
-
-              <Text style={[styles.mockNote, { color: colors.mutedForeground }]}>
-                {selectedWindowStyle} · {door?.nameAr}
-              </Text>
             </View>
 
             <NavButtons colors={colors} router={router} onRegen={runGeneration} regenLabel="إعادة المحاولة" />
@@ -197,13 +178,15 @@ export default function VisualizationScreen() {
   );
 }
 
-function SpecsCard({ colors, door, selectedColor, dimensions, colorHex }: {
-  colors: ReturnType<typeof import("@/hooks/useColors").useColors>;
-  door: ReturnType<typeof getDoorByKey>;
+interface SpecsCardProps {
+  colors: Record<string, string>;
+  door: { nameAr: string } | null | undefined;
   selectedColor: string;
   dimensions: { width: number; height: number } | null;
   colorHex: string;
-}) {
+}
+
+function SpecsCard({ colors, door, selectedColor, dimensions, colorHex }: SpecsCardProps) {
   return (
     <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
       <View style={styles.infoRow}>
@@ -227,12 +210,14 @@ function SpecsCard({ colors, door, selectedColor, dimensions, colorHex }: {
   );
 }
 
-function NavButtons({ colors, router, onRegen, regenLabel = "إعادة التوليد" }: {
-  colors: ReturnType<typeof import("@/hooks/useColors").useColors>;
-  router: ReturnType<typeof useRouter>;
+interface NavButtonsProps {
+  colors: Record<string, string>;
+  router: { push: (href: string) => void };
   onRegen: () => void;
   regenLabel?: string;
-}) {
+}
+
+function NavButtons({ colors, router, onRegen, regenLabel = "إعادة التوليد" }: NavButtonsProps) {
   return (
     <>
       <TouchableOpacity
