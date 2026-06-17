@@ -1,10 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as FileSystem from "expo-file-system";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   PanResponder,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -141,11 +142,27 @@ function DoorContent({ doorKey, color, windowStyle, width: w, height: h }: { doo
   );
 }
 
-// ── Main GarageCompositor ─────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
-const HANDLE = 24;
-const MIN_PCT = 0.10;
+const HANDLE_VIS = 22;   // visible dot size
+const HANDLE_HIT = 44;   // invisible hit area (larger for easy touch)
+const MIN_PCT    = 0.08;
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+type Zone = "TL" | "TR" | "BL" | "BR" | "MOVE" | null;
+
+function detectZone(lx: number, ly: number, bx: number, by: number, bw: number, bh: number): Zone {
+  const h = HANDLE_HIT;
+  if (Math.abs(lx - bx)        <= h && Math.abs(ly - by)        <= h) return "TL";
+  if (Math.abs(lx - (bx + bw)) <= h && Math.abs(ly - by)        <= h) return "TR";
+  if (Math.abs(lx - bx)        <= h && Math.abs(ly - (by + bh)) <= h) return "BL";
+  if (Math.abs(lx - (bx + bw)) <= h && Math.abs(ly - (by + bh)) <= h) return "BR";
+  if (lx > bx + h && lx < bx + bw - h && ly > by + h && ly < by + bh - h) return "MOVE";
+  return null;
+}
+
+// ── Main GarageCompositor ─────────────────────────────────────────────────────
 
 export default function GarageCompositor({
   propertyUri,
@@ -160,127 +177,158 @@ export default function GarageCompositor({
   const compositorRef = useRef<View>(null);
   const containerHeight = Math.round(containerWidth * 0.72);
 
-  const [box, setBox] = useState<Box>(initialBox);
+  const [box, setBox]             = useState<Box>(initialBox);
   const [capturing, setCapturing] = useState(false);
-  const [showHandles, setShowHandles] = useState(true);
-  const [showDebug, setShowDebug] = useState(true);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [showUI, setShowUI]       = useState(true); // hides handles + debug during capture
 
-  // Mutable refs so PanResponder closures always read latest values
-  const boxRef = useRef(box);
-  boxRef.current = box;
+  // Mutable refs (PanResponder closures read these)
+  const boxRef       = useRef(box);
+  boxRef.current     = box;
+  const activeZone   = useRef<Zone>(null);
+  const startBox     = useRef<Box>(box);
+  const startDx      = useRef(0);
+  const startDy      = useRef(0);
 
-  // ── Pan: move entire box ──────────────────────────────────────────────────
-  const moveStart = useRef<Box>(initialBox);
-  const movePan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        moveStart.current = { ...boxRef.current };
-      },
-      onPanResponderMove: (_, g) => {
-        const s = moveStart.current;
-        const dx = g.dx / containerWidth;
-        const dy = g.dy / containerHeight;
-        setBox({
-          ...s,
-          xPct: clamp(s.xPct + dx, 0, 1 - s.wPct),
-          yPct: clamp(s.yPct + dy, 0, 1 - s.hPct),
-        });
-      },
-    })
-  ).current;
+  // ── Single PanResponder on the compositor ─────────────────────────────────
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        // Capture touch from the very first event so children don't steal it
+        onStartShouldSetPanResponder:        () => true,
+        onStartShouldSetPanResponderCapture: () => true,
+        onMoveShouldSetPanResponder:         () => true,
+        onMoveShouldSetPanResponderCapture:  () => true,
 
-  // ── Pan: corner resize ────────────────────────────────────────────────────
-  const cornerStart = useRef<Box>(initialBox);
+        onPanResponderGrant: (e, g) => {
+          // locationX/Y is relative to the compositor view — exactly what we need
+          const lx = e.nativeEvent.locationX ?? g.x0;
+          const ly = e.nativeEvent.locationY ?? g.y0;
+          const b  = boxRef.current;
+          const bx = b.xPct * containerWidth;
+          const by = b.yPct * containerHeight;
+          const bw = b.wPct * containerWidth;
+          const bh = b.hPct * containerHeight;
 
-  function makeCorner(corner: "TL" | "TR" | "BL" | "BR") {
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        cornerStart.current = { ...boxRef.current };
-      },
-      onPanResponderMove: (_, g) => {
-        const s = cornerStart.current;
-        const dx = g.dx / containerWidth;
-        const dy = g.dy / containerHeight;
-        let { xPct, yPct, wPct, hPct } = s;
+          activeZone.current = detectZone(lx, ly, bx, by, bw, bh);
+          startBox.current   = { ...b };
+          startDx.current    = g.dx;
+          startDy.current    = g.dy;
+        },
 
-        if (corner === "TL") {
-          xPct = clamp(s.xPct + dx, 0, s.xPct + s.wPct - MIN_PCT);
-          yPct = clamp(s.yPct + dy, 0, s.yPct + s.hPct - MIN_PCT);
-          wPct = s.wPct - (xPct - s.xPct);
-          hPct = s.hPct - (yPct - s.yPct);
-        } else if (corner === "TR") {
-          wPct = clamp(s.wPct + dx, MIN_PCT, 1 - s.xPct);
-          yPct = clamp(s.yPct + dy, 0, s.yPct + s.hPct - MIN_PCT);
-          hPct = s.hPct - (yPct - s.yPct);
-        } else if (corner === "BL") {
-          xPct = clamp(s.xPct + dx, 0, s.xPct + s.wPct - MIN_PCT);
-          wPct = s.wPct - (xPct - s.xPct);
-          hPct = clamp(s.hPct + dy, MIN_PCT, 1 - s.yPct);
-        } else {
-          wPct = clamp(s.wPct + dx, MIN_PCT, 1 - s.xPct);
-          hPct = clamp(s.hPct + dy, MIN_PCT, 1 - s.yPct);
-        }
-        setBox({ xPct, yPct, wPct, hPct });
-      },
-    });
-  }
+        onPanResponderMove: (_, g) => {
+          const zone = activeZone.current;
+          if (!zone) return;
 
-  const tlPan = useRef(makeCorner("TL")).current;
-  const trPan = useRef(makeCorner("TR")).current;
-  const blPan = useRef(makeCorner("BL")).current;
-  const brPan = useRef(makeCorner("BR")).current;
+          const dx = (g.dx - startDx.current) / containerWidth;
+          const dy = (g.dy - startDy.current) / containerHeight;
+          const s  = startBox.current;
+          let { xPct, yPct, wPct, hPct } = s;
+
+          if (zone === "MOVE") {
+            xPct = clamp(s.xPct + dx, 0, 1 - s.wPct);
+            yPct = clamp(s.yPct + dy, 0, 1 - s.hPct);
+          } else if (zone === "TL") {
+            xPct = clamp(s.xPct + dx, 0, s.xPct + s.wPct - MIN_PCT);
+            yPct = clamp(s.yPct + dy, 0, s.yPct + s.hPct - MIN_PCT);
+            wPct = s.wPct - (xPct - s.xPct);
+            hPct = s.hPct - (yPct - s.yPct);
+          } else if (zone === "TR") {
+            wPct = clamp(s.wPct + dx, MIN_PCT, 1 - s.xPct);
+            yPct = clamp(s.yPct + dy, 0, s.yPct + s.hPct - MIN_PCT);
+            hPct = s.hPct - (yPct - s.yPct);
+          } else if (zone === "BL") {
+            xPct = clamp(s.xPct + dx, 0, s.xPct + s.wPct - MIN_PCT);
+            wPct = s.wPct - (xPct - s.xPct);
+            hPct = clamp(s.hPct + dy, MIN_PCT, 1 - s.yPct);
+          } else {
+            // BR
+            wPct = clamp(s.wPct + dx, MIN_PCT, 1 - s.xPct);
+            hPct = clamp(s.hPct + dy, MIN_PCT, 1 - s.yPct);
+          }
+
+          setBox({ xPct, yPct, wPct, hPct });
+        },
+
+        onPanResponderRelease: () => {
+          if (activeZone.current) {
+            setStatusMsg("تم تحديث التحديد");
+            setTimeout(() => setStatusMsg(null), 1500);
+          }
+          activeZone.current = null;
+        },
+
+        onPanResponderTerminate: () => {
+          activeZone.current = null;
+        },
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [containerWidth, containerHeight]
+  );
 
   // ── Reset ─────────────────────────────────────────────────────────────────
   const handleReset = useCallback(() => {
     setBox(initialBox);
+    setStatusMsg("تم إعادة التعيين");
+    setTimeout(() => setStatusMsg(null), 1200);
   }, [initialBox]);
 
   // ── Capture ───────────────────────────────────────────────────────────────
   const handleCapture = useCallback(async () => {
     if (!compositorRef.current) return;
-    setShowHandles(false);
-    setShowDebug(false);
     setCapturing(true);
+    setShowUI(false);
 
-    // Let React flush the handle-hide before capture
-    await new Promise<void>((r) => setTimeout(r, 200));
+    await new Promise<void>((r) => setTimeout(r, 250));
 
     try {
-      const uri = await captureRef(compositorRef, { format: "jpg", quality: 0.93 });
+      const uri = await captureRef(compositorRef, {
+        format: "jpg",
+        quality: 0.92,
+        result: Platform.OS === "web" ? "data-uri" : "tmpfile",
+      });
+
       let base64 = "";
       if (uri.startsWith("data:")) {
         base64 = uri.split(",")[1] ?? "";
-      } else if (FileSystem.readAsStringAsync) {
+      } else {
         base64 = await FileSystem.readAsStringAsync(uri, {
           encoding: "base64" as never,
         });
       }
-      if (base64) onCapture(base64);
+
+      if (base64 && base64.length > 100) {
+        setStatusMsg("تم توليد المعاينة بنجاح ✓");
+        setTimeout(() => setStatusMsg(null), 2000);
+        onCapture(base64);
+      } else {
+        setStatusMsg("فشل التقاط المعاينة — حاول مجددًا");
+        setTimeout(() => setStatusMsg(null), 3000);
+      }
     } catch (err) {
       console.error("GarageCompositor capture error:", err);
+      setStatusMsg("خطأ أثناء التوليد — حاول مجددًا");
+      setTimeout(() => setStatusMsg(null), 3000);
     } finally {
       setCapturing(false);
-      setShowHandles(true);
-      setShowDebug(true);
+      setShowUI(true);
     }
   }, [onCapture]);
 
-  // ── Pixel coords from box ─────────────────────────────────────────────────
+  // ── Pixel coords ──────────────────────────────────────────────────────────
   const bx = box.xPct * containerWidth;
   const by = box.yPct * containerHeight;
   const bw = box.wPct * containerWidth;
   const bh = box.hPct * containerHeight;
+
   const headerH = Math.max(8, bh * 0.055);
-  const jambW = Math.max(5, bw * 0.038);
+  const jambW   = Math.max(5, bw * 0.038);
   const shadowH = Math.max(6, bh * 0.035);
 
   return (
     <View style={{ gap: 10 }}>
-      {/* ── Compositor view ── */}
+
+      {/* ── Compositor ── */}
       <View
         ref={compositorRef}
         style={{
@@ -290,15 +338,17 @@ export default function GarageCompositor({
           overflow: "hidden",
           backgroundColor: "#0A0A0A",
         }}
+        {...panResponder.panHandlers}
       >
         {/* House photo */}
         <Image
           source={{ uri: propertyUri }}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
+          pointerEvents="none"
         />
 
-        {/* Recessed wall shadow around the whole opening */}
+        {/* Recessed wall shadow around opening */}
         <View
           style={{
             position: "absolute",
@@ -307,9 +357,10 @@ export default function GarageCompositor({
             backgroundColor: "rgba(0,0,0,0.22)",
             borderRadius: 2,
           }}
+          pointerEvents="none"
         />
 
-        {/* Dark garage interior behind door panels */}
+        {/* Dark garage interior */}
         <View
           style={{
             position: "absolute",
@@ -317,23 +368,19 @@ export default function GarageCompositor({
             width: bw - jambW * 2, height: bh - headerH,
             backgroundColor: "#0D0D0D",
           }}
+          pointerEvents="none"
         />
 
-        {/* ── Door panel (exact fit to bounding box) ── */}
+        {/* ── Door panel — clipped exactly to selection box ── */}
         <View
           style={{
             position: "absolute",
-            left: bx,
-            top: by,
-            width: bw,
-            height: bh,
+            left: bx, top: by,
+            width: bw, height: bh,
             overflow: "hidden",
-            shadowColor: "#000",
-            shadowOffset: { width: 0, height: 6 },
-            shadowOpacity: 0.55,
-            shadowRadius: 10,
             elevation: 8,
           }}
+          pointerEvents="none"
         >
           <DoorContent
             doorKey={doorKey}
@@ -342,34 +389,30 @@ export default function GarageCompositor({
             width={bw}
             height={bh}
           />
-          {/* Debug border — visible during editing, hidden on capture */}
-          {showDebug && (
+          {/* Green debug border — hidden during capture */}
+          {showUI && (
             <View
               style={{
-                ...StyleSheet.absoluteFillObject,
-                borderWidth: 3,
-                borderColor: "#00FF88",
-                borderStyle: "solid",
-                pointerEvents: "none",
+                position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+                borderWidth: 3, borderColor: "#00FF88",
               }}
+              pointerEvents="none"
             />
           )}
         </View>
 
-        {/* Header track shadow */}
+        {/* Jamb & header shadows */}
         <LinearGradient
           colors={["rgba(0,0,0,0.50)", "rgba(0,0,0,0.0)"]}
           style={{ position: "absolute", left: bx, top: by, width: bw, height: headerH * 1.5 }}
           pointerEvents="none"
         />
-        {/* Left jamb shadow */}
         <LinearGradient
           colors={["rgba(0,0,0,0.32)", "transparent"]}
           start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
           style={{ position: "absolute", left: bx, top: by, width: jambW * 1.6, height: bh }}
           pointerEvents="none"
         />
-        {/* Right jamb shadow */}
         <LinearGradient
           colors={["transparent", "rgba(0,0,0,0.28)"]}
           start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
@@ -377,7 +420,7 @@ export default function GarageCompositor({
           pointerEvents="none"
         />
 
-        {/* Cast shadow on the driveway below */}
+        {/* Driveway shadow */}
         <View
           style={{
             position: "absolute",
@@ -389,57 +432,56 @@ export default function GarageCompositor({
           pointerEvents="none"
         />
 
-        {/* ── Adjustment handles (hidden during capture) ── */}
-        {showHandles && (
+        {/* ── Overlay handles (hidden during capture) ── */}
+        {showUI && (
           <>
-            {/* Hit area for moving box (inner region, avoids corners) */}
-            <View
-              style={{
-                position: "absolute",
-                left: bx + HANDLE, top: by + HANDLE,
-                width: bw - HANDLE * 2, height: bh - HANDLE * 2,
-              }}
-              {...movePan.panHandlers}
-            />
-
-            {/* Dashed outline */}
+            {/* Dashed selection outline */}
             <View
               style={{
                 position: "absolute",
                 left: bx, top: by, width: bw, height: bh,
-                borderWidth: 2, borderColor: "rgba(255,215,0,0.9)",
+                borderWidth: 2, borderColor: "rgba(255,215,0,0.85)",
                 borderStyle: "dashed",
               }}
               pointerEvents="none"
             />
 
-            {/* Corner handles */}
-            <View style={[st.handle, { left: bx - HANDLE / 2, top: by - HANDLE / 2 }]} {...tlPan.panHandlers} />
-            <View style={[st.handle, { left: bx + bw - HANDLE / 2, top: by - HANDLE / 2 }]} {...trPan.panHandlers} />
-            <View style={[st.handle, { left: bx - HANDLE / 2, top: by + bh - HANDLE / 2 }]} {...blPan.panHandlers} />
-            <View style={[st.handle, { left: bx + bw - HANDLE / 2, top: by + bh - HANDLE / 2 }]} {...brPan.panHandlers} />
+            {/* Corner handles — visible dots only; touch is handled by the parent PanResponder */}
+            {([ ["TL", bx, by], ["TR", bx + bw, by], ["BL", bx, by + bh], ["BR", bx + bw, by + bh] ] as [string,number,number][]).map(([, cx, cy]) => (
+              <View
+                key={`${cx}-${cy}`}
+                style={[
+                  st.handle,
+                  {
+                    left: cx - HANDLE_VIS / 2,
+                    top:  cy - HANDLE_VIS / 2,
+                  },
+                ]}
+                pointerEvents="none"
+              />
+            ))}
           </>
         )}
       </View>
 
-      {/* ── Hint text ── */}
-      {showHandles && (
+      {/* ── Hint ── */}
+      {showUI && (
         <Text style={[st.hint, { color: colors.mutedForeground }]}>
-          اسحب داخل الإطار للتحريك • اسحب الزوايا الذهبية لتغيير الحجم
+          اسحب النقاط الصفراء لتحديد فتحة الكراج • اسحب الوسط لتحريك الإطار
         </Text>
       )}
 
-      {/* ── Debug coords label ── */}
-      {showHandles && (
+      {/* ── Debug coords + status ── */}
+      {showUI && (
         <Text style={[st.debugLabel, { color: colors.mutedForeground }]}>
-          🟩 الإطار الأخضر = موضع الباب الفعلي
-          {`  x:${(box.xPct * 100).toFixed(0)}% y:${(box.yPct * 100).toFixed(0)}% w:${(box.wPct * 100).toFixed(0)}% h:${(box.hPct * 100).toFixed(0)}%`}
+          {statusMsg
+            ? statusMsg
+            : `x:${(box.xPct*100).toFixed(0)}% y:${(box.yPct*100).toFixed(0)}% w:${(box.wPct*100).toFixed(0)}% h:${(box.hPct*100).toFixed(0)}%`}
         </Text>
       )}
 
-      {/* ── Buttons row ── */}
+      {/* ── Buttons ── */}
       <View style={st.btnRow}>
-        {/* Reset button */}
         <TouchableOpacity
           style={[st.resetBtn, { borderColor: colors.border }]}
           onPress={handleReset}
@@ -450,15 +492,17 @@ export default function GarageCompositor({
           <Text style={[st.resetBtnText, { color: colors.copper }]}>إعادة تعيين</Text>
         </TouchableOpacity>
 
-        {/* Capture button */}
         <TouchableOpacity
-          style={[st.captureBtn, { backgroundColor: colors.copper, opacity: capturing ? 0.7 : 1, flex: 1 }]}
+          style={[st.captureBtn, { backgroundColor: colors.copper, opacity: capturing ? 0.7 : 1 }]}
           onPress={handleCapture}
           disabled={capturing}
           activeOpacity={0.85}
         >
           {capturing ? (
-            <ActivityIndicator color="#fff" size="small" />
+            <>
+              <ActivityIndicator color="#fff" size="small" />
+              <Text style={st.captureBtnText}>جارٍ التوليد...</Text>
+            </>
           ) : (
             <>
               <Ionicons name="camera" size={20} color="#fff" style={{ marginLeft: 8 }} />
@@ -471,21 +515,23 @@ export default function GarageCompositor({
   );
 }
 
+// ── Styles ────────────────────────────────────────────────────────────────────
+
 const st = StyleSheet.create({
   handle: {
     position: "absolute",
-    width: HANDLE,
-    height: HANDLE,
-    borderRadius: HANDLE / 2,
+    width:  HANDLE_VIS,
+    height: HANDLE_VIS,
+    borderRadius: HANDLE_VIS / 2,
     backgroundColor: "#FFD700",
     borderWidth: 2.5,
     borderColor: "#fff",
     shadowColor: "#000",
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.5,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 6,
-    zIndex: 30,
+    elevation: 8,
+    zIndex: 40,
   },
   hint: {
     fontSize: 12,
@@ -511,7 +557,7 @@ const st = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     paddingHorizontal: 14,
-    paddingVertical: 18,
+    paddingVertical: 16,
     borderRadius: 14,
     borderWidth: 1.5,
   },
@@ -521,6 +567,7 @@ const st = StyleSheet.create({
     writingDirection: "rtl",
   },
   captureBtn: {
+    flex: 1,
     flexDirection: "row-reverse",
     alignItems: "center",
     justifyContent: "center",
