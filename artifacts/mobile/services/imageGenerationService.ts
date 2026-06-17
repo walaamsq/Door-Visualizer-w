@@ -1,19 +1,21 @@
 export interface VisualizationParams {
-  propertyBase64: string;
+  propertyBase64:    string;
   propertyMimeType?: string;
-  doorKey: string;
-  doorType: string;
-  color: string;
-  windowStyle: string;
-  width: number;
-  height: number;
+  compositeBase64?:  string;
+  compositeMimeType?: string;
+  doorKey:           string;
+  doorType:          string;
+  color:             string;
+  windowStyle:       string;
+  width:             number;
+  height:            number;
 }
 
 export interface VisualizationResult {
-  base64: string | null;
-  mimeType: string;
-  isMock: boolean;
-  mockReason?: string;
+  base64:       string | null;
+  mimeType:     string;
+  isMock:       boolean;
+  mockReason?:  string;
 }
 
 // Route through the API server to avoid CORS and keep key server-side
@@ -30,23 +32,25 @@ export async function generateDoorVisualization(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        propertyBase64: params.propertyBase64,
-        propertyMimeType: params.propertyMimeType ?? "image/jpeg",
-        doorKey: params.doorKey,
-        doorType: params.doorType,
-        color: params.color,
-        windowStyle: params.windowStyle,
-        width: params.width,
-        height: params.height,
+        propertyBase64:    params.propertyBase64,
+        propertyMimeType:  params.propertyMimeType ?? "image/jpeg",
+        compositeBase64:   params.compositeBase64,
+        compositeMimeType: params.compositeMimeType ?? "image/jpeg",
+        doorKey:           params.doorKey,
+        doorType:          params.doorType,
+        color:             params.color,
+        windowStyle:       params.windowStyle,
+        width:             params.width,
+        height:            params.height,
       }),
     });
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({})) as { error?: string };
       return {
-        base64: null,
-        mimeType: "image/png",
-        isMock: true,
+        base64:     null,
+        mimeType:   "image/png",
+        isMock:     true,
         mockReason: err?.error ?? `خطأ في السيرفر (${res.status})`,
       };
     }
@@ -55,9 +59,9 @@ export async function generateDoorVisualization(
     return data;
   } catch {
     return {
-      base64: null,
-      mimeType: "image/png",
-      isMock: true,
+      base64:     null,
+      mimeType:   "image/png",
+      isMock:     true,
       mockReason: "تعذّر الاتصال بالسيرفر",
     };
   }
