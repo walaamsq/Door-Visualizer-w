@@ -29,7 +29,7 @@ const { width } = Dimensions.get("window");
 export default function AnalysisScreen() {
   const colors = useColors();
   const router = useRouter();
-  const { originalImageUri, originalImageBase64, dimensions, setDimensions } = useApp();
+  const { originalImageUri, originalImageBase64, dimensions, setDimensions, setOpeningBox } = useApp();
 
   const [analyzing, setAnalyzing] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -65,6 +65,9 @@ export default function AnalysisScreen() {
         height: result.height,
         openingType: result.openingType,
       });
+      if (result.box) {
+        setOpeningBox(result.box);
+      }
       animateIn();
       setTimeout(() => setShowConfirmModal(true), 500);
     } catch {

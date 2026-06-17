@@ -1,5 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useContext, useState, useCallback } from "react";
+import type { OpeningBox } from "@/services/gemini";
+
+export type { OpeningBox };
 
 export interface DimAnalysis {
   width: number;
@@ -18,6 +21,7 @@ export interface AppState {
   originalImageUri: string | null;
   originalImageBase64: string | null;
   dimensions: DimAnalysis | null;
+  openingBox: OpeningBox | null;
   selectedDoor: string | null;
   selectedColor: string;
   selectedWindowStyle: string;
@@ -32,6 +36,7 @@ export interface AppState {
 interface AppContextValue extends AppState {
   setOriginalImage: (uri: string, base64: string) => void;
   setDimensions: (d: DimAnalysis) => void;
+  setOpeningBox: (box: OpeningBox) => void;
   setSelectedDoor: (key: string) => void;
   setSelectedColor: (c: string) => void;
   setSelectedWindowStyle: (s: string) => void;
@@ -47,6 +52,7 @@ const initialState: AppState = {
   originalImageUri: null,
   originalImageBase64: null,
   dimensions: null,
+  openingBox: null,
   selectedDoor: null,
   selectedColor: "أبيض",
   selectedWindowStyle: "مسطر",
@@ -69,6 +75,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setDimensions = useCallback((d: DimAnalysis) => {
     setState((prev) => ({ ...prev, dimensions: d }));
+  }, []);
+
+  const setOpeningBox = useCallback((box: OpeningBox) => {
+    setState((prev) => ({ ...prev, openingBox: box }));
   }, []);
 
   const setSelectedDoor = useCallback((key: string) => {
@@ -113,6 +123,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...state,
         setOriginalImage,
         setDimensions,
+        setOpeningBox,
         setSelectedDoor,
         setSelectedColor,
         setSelectedWindowStyle,

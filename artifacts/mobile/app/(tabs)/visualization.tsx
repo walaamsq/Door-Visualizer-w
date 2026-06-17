@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   Animated,
   Dimensions,
@@ -16,22 +16,15 @@ import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { ProgressHeader } from "@/components/ProgressHeader";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
-import { LoadingOverlay } from "@/components/LoadingOverlay";
-import DoorVisualizer from "@/components/DoorVisualizer";
-import { generateDoorVisualization } from "@/services/imageGenerationService";
+import GarageCompositor, { type Box } from "@/components/GarageCompositor";
 import { getDoorByKey } from "@/data/doorTypes";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 const COLOR_HEX: Record<string, string> = {
-  أبيض: "#F5F5F5",
-  بيج: "#D8C3A5",
-  رمادي: "#9E9E9E",
-  أسود: "#212121",
-  بني: "#795548",
-  ذهبي: "#FFC107",
-  فضي: "#CFD8DC",
-  أزرق: "#1565C0",
+  أبيض: "#F5F5F5", بيج: "#D8C3A5", رمادي: "#9E9E9E",
+  أسود: "#212121", خشبي: "#8B5E3C", ذهبي: "#FFC107",
+  فضي: "#CFD8DC", أزرق: "#1565C0",
 };
 
 export default function VisualizationScreen() {
@@ -39,7 +32,7 @@ export default function VisualizationScreen() {
   const router = useRouter();
   const {
     originalImageUri,
-    originalImageBase64,
+    openingBox,
     dimensions,
     selectedDoor,
     selectedColor,
@@ -48,128 +41,147 @@ export default function VisualizationScreen() {
     setGeneratedImage,
   } = useApp();
 
-  const [loading, setLoading] = useState(false);
-  const [generated, setGenerated] = useState<string | null>(generatedImageBase64);
-  const [isMock, setIsMock] = useState(false);
-  const [mockReason, setMockReason] = useState<string | null>(null);
-  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const [phase, setPhase] = useState<"compose" | "preview">(
+    generatedImageBase64 ? "preview" : "compose"
+  );
+  const [capturedBase64, setCapturedBase64] = useState<string | null>(generatedImageBase64);
+  const fadeAnim = useRef(new Animated.Value(generatedImageBase64 ? 1 : 0)).current;
 
-  const door = selectedDoor ? getDoorByKey(selectedDoor) : null;
   const sliderWidth = SCREEN_WIDTH - 40;
+  const door = selectedDoor ? getDoorByKey(selectedDoor) : null;
   const colorHex = COLOR_HEX[selectedColor] ?? colors.copper;
 
-  useEffect(() => {
-    if (!generated) {
-      runGeneration();
-    } else {
-      Animated.timing(fadeAnim, { toValue: 1, duration: 600, useNativeDriver: true }).start();
-    }
-  }, []);
-
-  async function runGeneration() {
-    if (!originalImageBase64 || !dimensions || !door) return;
-
-    setLoading(true);
-    setGenerated(null);
-    setIsMock(false);
-    setMockReason(null);
-
-    try {
-      const result = await generateDoorVisualization({
-        propertyBase64: originalImageBase64 as string,
-        doorKey: selectedDoor ?? "sectional",
-        doorType: door.nameAr,
-        color: selectedColor,
-        windowStyle: selectedWindowStyle,
-        width: dimensions.width,
-        height: dimensions.height,
-      });
-
-      if (!result.isMock && result.base64) {
-        setGenerated(result.base64);
-        setGeneratedImage(result.base64);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } else {
-        setIsMock(true);
-        setMockReason(result.mockReason ?? null);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  const defaultBox: Box = { xPct: 0.10, yPct: 0.20, wPct: 0.72, hPct: 0.55 };
+  const initialBox: Box = openingBox
+    ? {
+        xPct: Math.max(0, Math.min(0.85, openingBox.xPct)),
+        yPct: Math.max(0, Math.min(0.85, openingBox.yPct)),
+        wPct: Math.max(0.15, Math.min(0.95, openingBox.wPct)),
+        hPct: Math.max(0.15, Math.min(0.95, openingBox.hPct)),
       }
-    } catch {
-      setIsMock(true);
-      setMockReason("تعذّر توليد الصورة");
-    } finally {
-      setLoading(false);
-      Animated.timing(fadeAnim, { toValue: 1, duration: 600, useNativeDriver: true }).start();
-    }
+    : defaultBox;
+
+  const handleCapture = useCallback(
+    (base64: string) => {
+      setCapturedBase64(base64);
+      setGeneratedImage(base64);
+      setPhase("preview");
+      fadeAnim.setValue(0);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Animated.timing(fadeAnim, { toValue: 1, duration: 700, useNativeDriver: true }).start();
+    },
+    [setGeneratedImage, fadeAnim]
+  );
+
+  const handleRedo = useCallback(() => {
+    setCapturedBase64(null);
+    setPhase("compose");
+    fadeAnim.setValue(0);
+  }, [fadeAnim]);
+
+  if (!originalImageUri || !selectedDoor) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <ProgressHeader step={5} title="التصور المرئي" />
+        <View style={styles.empty}>
+          <Ionicons name="alert-circle-outline" size={48} color={colors.mutedForeground} />
+          <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+            لا توجد بيانات كافية. يرجى العودة وإعادة المحاولة.
+          </Text>
+        </View>
+      </View>
+    );
   }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ProgressHeader step={5} title="التصور المرئي" />
-      <LoadingOverlay
-        visible={loading}
-        message="جاري توليد التصور..."
-        subMessage="يقوم الذكاء الاصطناعي برسم الباب على عقارك"
-      />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* ── Real generated image ── */}
-        {generated && originalImageUri && (
+
+        {/* ── COMPOSE phase: adjust & capture ── */}
+        {phase === "compose" && (
+          <>
+            <View style={styles.instructionRow}>
+              <View style={[styles.badge, { backgroundColor: `${colors.copper}18`, borderColor: `${colors.copper}40` }]}>
+                <Ionicons name="sparkles" size={13} color={colors.copper} />
+                <Text style={[styles.badgeText, { color: colors.copper }]}>
+                  {openingBox ? "تم اكتشاف الفتحة تلقائياً" : "موضع افتراضي"}
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.instruction, { color: colors.foreground }]}>
+              ضع الباب على فتحة الكراج
+            </Text>
+            <Text style={[styles.subInstruction, { color: colors.mutedForeground }]}>
+              اسحب الإطار لتحريكه، اسحب الزوايا لتغيير حجمه، ثم التقط المعاينة.
+            </Text>
+
+            <GarageCompositor
+              propertyUri={originalImageUri}
+              doorKey={selectedDoor}
+              color={selectedColor}
+              windowStyle={selectedWindowStyle}
+              initialBox={initialBox}
+              containerWidth={sliderWidth}
+              onCapture={handleCapture}
+            />
+          </>
+        )}
+
+        {/* ── PREVIEW phase: before/after slider ── */}
+        {phase === "preview" && capturedBase64 && (
           <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
-            <Text style={[styles.sliderHint, { color: colors.mutedForeground }]}>
+            <Text style={[styles.previewHint, { color: colors.mutedForeground }]}>
               معاينة واقعية على منزلك الفعلي — اسحب للمقارنة
             </Text>
+
             <BeforeAfterSlider
               beforeUri={originalImageUri}
-              afterBase64={generated}
+              afterBase64={capturedBase64}
               width={sliderWidth}
               height={sliderWidth * 0.65}
             />
-            <SpecsCard colors={colors} door={door} selectedColor={selectedColor} dimensions={dimensions} colorHex={colorHex} />
-            <NavButtons colors={colors} router={router} onRegen={runGeneration} />
-          </Animated.View>
-        )}
 
-        {/* ── Mock / fallback visualization ── */}
-        {!loading && isMock && originalImageUri && door && dimensions && (
-          <Animated.View style={{ opacity: fadeAnim, gap: 16 }}>
-            <Text style={[styles.sliderHint, { color: colors.mutedForeground }]}>
-              معاينة واقعية على منزلك الفعلي
-            </Text>
-
-            {/* Rendered door on property photo */}
-            <DoorVisualizer
-              propertyUri={originalImageUri}
-              doorKey={selectedDoor ?? "sectional"}
-              color={selectedColor}
-              windowStyle={selectedWindowStyle}
-              width={dimensions.width}
-              height={dimensions.height}
-              containerWidth={sliderWidth}
-            />
-
-            {/* Specs */}
-            <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.infoRow}>
-                <View style={[styles.colorSwatchSmall, { backgroundColor: colorHex, borderColor: colors.border }]} />
-                <Text style={[styles.infoValue, { color: colors.copper }]}>{selectedColor}</Text>
-                <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>اللون</Text>
+            {/* Specs card */}
+            <View style={[styles.specsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.specItem}>
+                <View style={[styles.colorDot, { backgroundColor: colorHex, borderColor: colors.border }]} />
+                <Text style={[styles.specVal, { color: colors.copper }]}>{selectedColor}</Text>
+                <Text style={[styles.specLabel, { color: colors.mutedForeground }]}>اللون</Text>
               </View>
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoValue, { color: colors.copper }]}>{door?.nameAr}</Text>
-                <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>النوع</Text>
+              <View style={[styles.specDivider, { backgroundColor: colors.border }]} />
+              <View style={styles.specItem}>
+                <Text style={[styles.specVal, { color: colors.copper }]}>{door?.nameAr}</Text>
+                <Text style={[styles.specLabel, { color: colors.mutedForeground }]}>النوع</Text>
               </View>
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoValue, { color: colors.copper }]}>
+              <View style={[styles.specDivider, { backgroundColor: colors.border }]} />
+              <View style={styles.specItem}>
+                <Text style={[styles.specVal, { color: colors.copper }]}>
                   {dimensions?.width}م × {dimensions?.height}م
                 </Text>
-                <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
+                <Text style={[styles.specLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
               </View>
             </View>
 
-            <NavButtons colors={colors} router={router} onRegen={runGeneration} regenLabel="إعادة المحاولة" />
+            {/* Navigation */}
+            <TouchableOpacity
+              style={[styles.nextBtn, { backgroundColor: colors.copper }]}
+              onPress={() => router.push("/(tabs)/recommendation")}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="arrow-back" size={20} color="#fff" style={{ marginLeft: 8 }} />
+              <Text style={styles.nextBtnText}>توصية الذكاء الاصطناعي</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.regenBtn, { borderColor: colors.border }]}
+              onPress={handleRedo}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="create-outline" size={16} color={colors.copper} />
+              <Text style={[styles.regenText, { color: colors.copper }]}>إعادة ضبط موضع الباب</Text>
+            </TouchableOpacity>
           </Animated.View>
         )}
 
@@ -179,152 +191,50 @@ export default function VisualizationScreen() {
   );
 }
 
-interface SpecsCardProps {
-  colors: Record<string, string>;
-  door: { nameAr: string } | null | undefined;
-  selectedColor: string;
-  dimensions: { width: number; height: number } | null;
-  colorHex: string;
-}
-
-function SpecsCard({ colors, door, selectedColor, dimensions, colorHex }: SpecsCardProps) {
-  return (
-    <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <View style={styles.infoRow}>
-        <View style={[styles.colorSwatchSmall, { backgroundColor: colorHex, borderColor: colors.border }]} />
-        <Text style={[styles.infoValue, { color: colors.copper }]}>{selectedColor}</Text>
-        <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>اللون</Text>
-      </View>
-      <View style={[styles.divider, { backgroundColor: colors.border }]} />
-      <View style={styles.infoRow}>
-        <Text style={[styles.infoValue, { color: colors.copper }]}>{door?.nameAr}</Text>
-        <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>النوع</Text>
-      </View>
-      <View style={[styles.divider, { backgroundColor: colors.border }]} />
-      <View style={styles.infoRow}>
-        <Text style={[styles.infoValue, { color: colors.copper }]}>
-          {dimensions?.width}م × {dimensions?.height}م
-        </Text>
-        <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>الأبعاد</Text>
-      </View>
-    </View>
-  );
-}
-
-interface NavButtonsProps {
-  colors: Record<string, string>;
-  router: { push: (href: string) => void };
-  onRegen: () => void;
-  regenLabel?: string;
-}
-
-function NavButtons({ colors, router, onRegen, regenLabel = "إعادة التوليد" }: NavButtonsProps) {
-  return (
-    <>
-      <TouchableOpacity
-        style={[styles.nextBtn, { backgroundColor: colors.copper }]}
-        onPress={() => router.push("/(tabs)/recommendation")}
-        activeOpacity={0.85}
-      >
-        <Ionicons name="arrow-back" size={20} color="#fff" style={{ marginLeft: 8 }} />
-        <Text style={styles.nextBtnText}>توصية الذكاء الاصطناعي</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        style={[styles.regenBtn, { borderColor: colors.border }]}
-        onPress={onRegen}
-        activeOpacity={0.8}
-      >
-        <Ionicons name="refresh" size={16} color={colors.copper} />
-        <Text style={[styles.regenText, { color: colors.copper }]}>{regenLabel}</Text>
-      </TouchableOpacity>
-    </>
-  );
-}
-
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { padding: 20, gap: 16 },
-  sliderHint: { fontSize: 13, textAlign: "center", writingDirection: "rtl" },
+  scroll: { padding: 20, gap: 14 },
 
-  imageWrapper: { position: "relative" },
-  propertyImage: { width: "100%", aspectRatio: 4 / 3 },
-  overlayBadge: {
-    position: "absolute",
-    bottom: 12,
-    right: 12,
-    flexDirection: "row-reverse",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  overlayBadgeText: { color: "#fff", fontSize: 12, fontWeight: "700", writingDirection: "rtl" },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16, padding: 40 },
+  emptyText: { textAlign: "center", writingDirection: "rtl", fontSize: 15 },
 
-  infoBanner: {
-    flexDirection: "row-reverse",
-    alignItems: "center",
-    gap: 8,
-    padding: 12,
-    borderRadius: 10,
-    borderWidth: 1,
+  instructionRow: { alignItems: "flex-end" },
+  badge: {
+    flexDirection: "row-reverse", alignItems: "center", gap: 6,
+    borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 4,
   },
-  infoBannerText: { flex: 1, fontSize: 12, textAlign: "right", writingDirection: "rtl" },
+  badgeText: { fontSize: 12, fontWeight: "600" },
 
-  mockCard: {
-    borderRadius: 16,
-    padding: 20,
-    borderWidth: 1,
-    gap: 16,
+  instruction: {
+    fontSize: 18, fontWeight: "700", textAlign: "right", writingDirection: "rtl",
   },
-  mockCardTitle: { fontSize: 16, fontWeight: "700", textAlign: "right", writingDirection: "rtl" },
-  mockRow: {
-    flexDirection: "row-reverse",
-    alignItems: "center",
-    justifyContent: "space-around",
+  subInstruction: {
+    fontSize: 13, textAlign: "right", writingDirection: "rtl", marginTop: -6,
   },
-  mockItem: { flex: 1, alignItems: "center", gap: 6 },
-  mockDivider: { width: 1, height: 60 },
-  colorSwatch: { width: 32, height: 32, borderRadius: 16, borderWidth: 1 },
-  colorSwatchSmall: { width: 18, height: 18, borderRadius: 9, borderWidth: 1 },
-  mockLabel: { fontSize: 11, writingDirection: "rtl" },
-  mockValue: { fontSize: 13, fontWeight: "700", textAlign: "center", writingDirection: "rtl" },
-  mockNote: { fontSize: 12, textAlign: "center", writingDirection: "rtl" },
 
-  infoCard: {
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-    flexDirection: "row-reverse",
-    alignItems: "center",
+  previewHint: { fontSize: 13, textAlign: "center", writingDirection: "rtl" },
+
+  specsCard: {
+    borderRadius: 14, padding: 16, borderWidth: 1,
+    flexDirection: "row-reverse", alignItems: "center",
   },
-  infoRow: { flex: 1, alignItems: "center", gap: 4 },
-  infoLabel: { fontSize: 11, writingDirection: "rtl" },
-  infoValue: { fontSize: 14, fontWeight: "700", textAlign: "center", writingDirection: "rtl" },
-  divider: { width: 1, height: 36, marginHorizontal: 8 },
+  specItem: { flex: 1, alignItems: "center", gap: 4 },
+  specLabel: { fontSize: 11, writingDirection: "rtl" },
+  specVal: { fontSize: 13, fontWeight: "700", textAlign: "center", writingDirection: "rtl" },
+  specDivider: { width: 1, height: 36, marginHorizontal: 8 },
+  colorDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1 },
 
   nextBtn: {
-    flexDirection: "row-reverse",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    padding: 18,
-    borderRadius: 14,
-    shadowColor: "#A67C52",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
+    flexDirection: "row-reverse", alignItems: "center", justifyContent: "center",
+    gap: 10, padding: 18, borderRadius: 14,
+    shadowColor: "#A67C52", shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
   nextBtnText: { color: "#fff", fontSize: 17, fontWeight: "700", writingDirection: "rtl" },
+
   regenBtn: {
-    flexDirection: "row-reverse",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    padding: 12,
-    borderRadius: 10,
-    borderWidth: 1,
+    flexDirection: "row-reverse", alignItems: "center", justifyContent: "center",
+    gap: 8, padding: 12, borderRadius: 10, borderWidth: 1,
   },
   regenText: { fontSize: 14, fontWeight: "600", writingDirection: "rtl" },
 });

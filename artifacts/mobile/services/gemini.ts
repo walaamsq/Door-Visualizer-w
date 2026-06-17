@@ -2,10 +2,15 @@ const BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
 function getApiKey(): string {
   const key = process.env.EXPO_PUBLIC_GEMINI_API_KEY;
-  if (!key) {
-    throw new Error("مفتاح Gemini API غير مضبوط. يرجى إضافة EXPO_PUBLIC_GEMINI_API_KEY.");
-  }
+  if (!key) throw new Error("مفتاح Gemini API غير مضبوط. يرجى إضافة EXPO_PUBLIC_GEMINI_API_KEY.");
   return key;
+}
+
+export interface OpeningBox {
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
 }
 
 export interface AnalysisResult {
@@ -13,6 +18,7 @@ export interface AnalysisResult {
   height: number;
   openingType: string;
   confidence: number;
+  box: OpeningBox | null;
 }
 
 export async function analyzePropertyImage(base64: string): Promise<AnalysisResult> {
@@ -22,34 +28,31 @@ export async function analyzePropertyImage(base64: string): Promise<AnalysisResu
     contents: [
       {
         parts: [
+          { inlineData: { mimeType: "image/jpeg", data: base64 } },
           {
-            inlineData: {
-              mimeType: "image/jpeg",
-              data: base64,
-            },
-          },
-          {
-            text: `أنت خبير معماري متخصص. حلل هذه الصورة وحدد موقع الفتحة الرئيسية (كراج أو بوابة أو مدخل باب).
-قدّر العرض والارتفاع التقريبي للفتحة بالأمتار.
+            text: `أنت خبير معماري متخصص. حلل هذه الصورة وحدد الفتحة الرئيسية (كراج أو بوابة).
+
+قدّر:
+1. العرض والارتفاع الفعلي بالأمتار.
+2. موقع الفتحة داخل الصورة كنسب مئوية (من 0.0 إلى 1.0).
+
+xPct = المسافة من الحافة اليسرى للصورة إلى بداية الفتحة (كنسبة من عرض الصورة)
+yPct = المسافة من أعلى الصورة إلى أعلى الفتحة (كنسبة من ارتفاع الصورة)
+wPct = عرض الفتحة (كنسبة من عرض الصورة)
+hPct = ارتفاع الفتحة (كنسبة من ارتفاع الصورة)
+
 أجب حصراً بـ JSON صالح بهذا التنسيق بدون أي نص إضافي أو backticks:
-{"width": 3.0, "height": 2.5, "openingType": "باب كراج", "confidence": 0.85}`,
+{"width":3.0,"height":2.5,"openingType":"باب كراج","confidence":0.85,"xPct":0.15,"yPct":0.25,"wPct":0.60,"hPct":0.48}`,
           },
         ],
       },
     ],
-    generationConfig: {
-      temperature: 0.2,
-      maxOutputTokens: 256,
-    },
+    generationConfig: { temperature: 0.1, maxOutputTokens: 300 },
   };
 
   const response = await fetch(
     `${BASE_URL}/models/gemini-2.5-flash:generateContent?key=${key}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
   );
 
   if (!response.ok) {
@@ -59,22 +62,28 @@ export async function analyzePropertyImage(base64: string): Promise<AnalysisResu
 
   const data = await response.json();
   const text: string = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-
   const jsonMatch = text.match(/\{[\s\S]*\}/);
+
   if (!jsonMatch) {
-    return { width: 3.0, height: 2.5, openingType: "باب كراج", confidence: 0.7 };
+    return { width: 3.0, height: 2.5, openingType: "باب كراج", confidence: 0.7, box: null };
   }
 
   try {
-    const parsed = JSON.parse(jsonMatch[0]);
+    const p = JSON.parse(jsonMatch[0]);
+    const hasBox =
+      typeof p.xPct === "number" && typeof p.yPct === "number" &&
+      typeof p.wPct === "number" && typeof p.hPct === "number";
     return {
-      width: Number(parsed.width) || 3.0,
-      height: Number(parsed.height) || 2.5,
-      openingType: parsed.openingType || "باب كراج",
-      confidence: Number(parsed.confidence) || 0.8,
+      width: Number(p.width) || 3.0,
+      height: Number(p.height) || 2.5,
+      openingType: p.openingType || "باب كراج",
+      confidence: Number(p.confidence) || 0.8,
+      box: hasBox
+        ? { xPct: p.xPct, yPct: p.yPct, wPct: p.wPct, hPct: p.hPct }
+        : null,
     };
   } catch {
-    return { width: 3.0, height: 2.5, openingType: "باب كراج", confidence: 0.7 };
+    return { width: 3.0, height: 2.5, openingType: "باب كراج", confidence: 0.7, box: null };
   }
 }
 
@@ -113,11 +122,7 @@ export async function getAIRecommendation(params: {
 
   const response = await fetch(
     `${BASE_URL}/models/gemini-2.5-flash:generateContent?key=${key}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
   );
 
   if (!response.ok) {
@@ -132,22 +137,13 @@ export async function getAIRecommendation(params: {
   const jsonMatch = text.match(/\{[\s\S]*\}/);
 
   if (!jsonMatch) {
-    return {
-      text: `نوصي بـ ${params.doorType} لملاءمته الكاملة لأبعاد الفتحة وجودته العالية.`,
-      score: 91,
-    };
+    return { text: `نوصي بـ ${params.doorType} لملاءمته الكاملة لأبعاد الفتحة وجودته العالية.`, score: 91 };
   }
 
   try {
     const parsed = JSON.parse(jsonMatch[0]);
-    return {
-      text: parsed.recommendation || "",
-      score: Number(parsed.score) || 92,
-    };
+    return { text: parsed.recommendation || "", score: Number(parsed.score) || 92 };
   } catch {
-    return {
-      text: `نوصي بـ ${params.doorType} لملاءمته الكاملة لأبعاد الفتحة.`,
-      score: 90,
-    };
+    return { text: `نوصي بـ ${params.doorType} لملاءمته الكاملة لأبعاد الفتحة.`, score: 90 };
   }
 }

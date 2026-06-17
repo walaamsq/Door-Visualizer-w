@@ -1,10 +1,10 @@
 import React from "react";
-import { StyleSheet, View, ViewStyle } from "react-native";
+import { StyleSheet, StyleProp, View, ViewStyle } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
 interface PremiumCardProps {
   children: React.ReactNode;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
   dark?: boolean;
 }
 

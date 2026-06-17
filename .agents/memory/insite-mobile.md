@@ -15,11 +15,24 @@ description: Architecture decisions and sharp edges for the InSite Expo app at a
 
 All screens inside `app/(tabs)/`, routed via Stack layout.
 
+## Visualization — Canvas Compositor (NO OpenAI, NO server image generation)
+- `components/GarageCompositor.tsx` — the main on-device compositor:
+  - Renders house photo + door overlay (React Native Views + LinearGradient) at the Gemini-detected bounding box
+  - User can drag the box to reposition, drag 4 corner handles to resize
+  - Captures with `react-native-view-shot@4.0.3` (Expo SDK ~54 compatible version)
+  - On web: `captureRef` returns a `data:` URI → strips prefix for base64
+  - On native: `captureRef` returns `file://` URI → reads with `expo-file-system@~19.0.23`
+- `PremiumCard` style prop changed to `StyleProp<ViewStyle>` (accepts arrays)
+
 ## Gemini API Calls
-- **Analysis**: `gemini-2.5-flash` vision — pass base64 image, get JSON `{width, height, openingType, confidence}`
-- **Visualization**: `gemini-2.0-flash-exp` with `responseModalities: ["IMAGE"]` — image editing/generation
+- **Analysis**: `gemini-2.5-flash` vision — pass base64 image, returns JSON `{width, height, openingType, confidence, xPct, yPct, wPct, hPct}`. Box fields are image-fraction percentages (0..1).
 - **Recommendation**: `gemini-2.5-flash` text — returns JSON `{recommendation, score}`
-- Base64 for images comes directly from `expo-image-picker` with `base64: true` option (no expo-file-system needed)
+- Key from `EXPO_PUBLIC_GEMINI_API_KEY` (works because Expo bundles it at build time)
+- **Never use the API server for image generation** — server cannot read `EXPO_PUBLIC_` env vars at runtime
+
+## Context state
+- `openingBox: OpeningBox | null` — set by analysis.tsx after Gemini detects the box; used as `initialBox` in GarageCompositor
+- `generatedImageBase64` — the captured composite; drives the BeforeAfterSlider in visualization.tsx
 
 ## Brand Colors (Albarak)
 - Primary/Copper: `#A67C52`
@@ -31,9 +44,11 @@ All screens inside `app/(tabs)/`, routed via Stack layout.
 Per-component RTL only: `textAlign: 'right'`, `writingDirection: 'rtl'`, `flexDirection: 'row-reverse'`. No system-level forceRTL (causes Expo Go restart issues).
 
 ## Key Files
-- `context/AppContext.tsx` — all wizard state
+- `context/AppContext.tsx` — all wizard state (including openingBox)
 - `services/gemini.ts` — all Gemini REST calls
+- `components/GarageCompositor.tsx` — canvas compositor (door overlay + drag-adjust + capture)
+- `components/DoorVisualizer.tsx` — old fixed-position door renderer (still used on analysis preview)
 - `data/doorTypes.ts` — door types, colors, motors, pricing logic (`calculatePrice`)
 - `constants/colors.ts` — Albarak brand colors (light theme only)
 
-**Why:** RTL per-component avoids I18nManager restart requirement; fetch-based Gemini avoids RN compatibility issues with the SDK.
+**Why:** RTL per-component avoids I18nManager restart requirement; fetch-based Gemini avoids RN compatibility issues with the SDK; canvas-based compositor avoids all server-side image generation API dependencies.

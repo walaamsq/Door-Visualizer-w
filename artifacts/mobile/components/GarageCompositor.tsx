@@ -1,0 +1,471 @@
+import { Ionicons } from "@expo/vector-icons";
+import * as FileSystem from "expo-file-system";
+import { LinearGradient } from "expo-linear-gradient";
+import React, { useCallback, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  PanResponder,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { Image } from "expo-image";
+import { captureRef } from "react-native-view-shot";
+import { useColors } from "@/hooks/useColors";
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+export interface Box {
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+}
+
+interface Props {
+  propertyUri: string;
+  doorKey: string;
+  color: string;
+  windowStyle: string;
+  initialBox: Box;
+  containerWidth: number;
+  onCapture: (base64: string) => void;
+}
+
+// ── Door colour palette ───────────────────────────────────────────────────────
+
+interface CS {
+  base: string; light: string; lighter: string;
+  dark: string; darker: string; highlight: string; frame: string;
+}
+
+const PALETTE: Record<string, CS> = {
+  أبيض:  { base:"#E8E4DC", light:"#F2EFE8", lighter:"#F8F7F4", dark:"#C8C4BC", darker:"#AEAAA2", highlight:"#FAFAF8", frame:"#B0ACA4" },
+  بيج:   { base:"#C4A87A", light:"#D4BC90", lighter:"#DECCAA", dark:"#A89060", darker:"#8C7850", highlight:"#E2CEA6", frame:"#8C7850" },
+  رمادي: { base:"#787E84", light:"#8C9298", lighter:"#A2A8AE", dark:"#606670", darker:"#4A5058", highlight:"#B0B8C0", frame:"#4A5058" },
+  أسود:  { base:"#282828", light:"#343434", lighter:"#404040", dark:"#181818", darker:"#0C0C0C", highlight:"#4A4A4A", frame:"#121212" },
+  خشبي:  { base:"#7C4E2A", light:"#8E6038", lighter:"#A07244", dark:"#643C1E", darker:"#4E2E14", highlight:"#B08450", frame:"#4E2E14" },
+  ذهبي:  { base:"#C9A84C", light:"#DDB85E", lighter:"#ECC870", dark:"#B4943C", darker:"#9A7E2E", highlight:"#F0D880", frame:"#9A7E2E" },
+  فضي:   { base:"#A8B4BC", light:"#BCC8D0", lighter:"#CCD8E0", dark:"#909CA4", darker:"#78848C", highlight:"#D4E0E8", frame:"#78848C" },
+  أزرق:  { base:"#1E4A7E", light:"#265A96", lighter:"#2E6AAE", dark:"#163A66", darker:"#0E2A4E", highlight:"#3A7EC0", frame:"#0E2A4E" },
+};
+const FALLBACK_CS: CS = { base:"#B0ACA4", light:"#C8C4BC", lighter:"#D8D4CC", dark:"#909088", darker:"#707068", highlight:"#D8D4CC", frame:"#707068" };
+const cs = (color: string): CS => PALETTE[color] ?? FALLBACK_CS;
+
+// ── Door panel renderers ──────────────────────────────────────────────────────
+
+function GlassPane({ w, h, fc }: { w: number; h: number; fc: string }) {
+  return (
+    <View style={{ width: w, height: h, borderRadius: 1, borderWidth: 1, borderColor: fc, overflow: "hidden" }}>
+      <LinearGradient colors={["#C2D8E8AA", "#88AABCEE", "#B0CCDACC"]} locations={[0, 0.5, 1]} style={StyleSheet.absoluteFill} />
+      <View style={{ position: "absolute", top: 3, left: 4, width: w * 0.3, height: h * 0.28, backgroundColor: "rgba(255,255,255,0.42)", borderRadius: 1, transform: [{ skewY: "-8deg" }] }} />
+    </View>
+  );
+}
+
+function DoorContent({ doorKey, color, windowStyle, width: w, height: h }: { doorKey: string; color: string; windowStyle: string; width: number; height: number }) {
+  const c = cs(color);
+  const hasWindow = windowStyle !== "صلب بدون نوافذ" && windowStyle !== "بدون نوافذ" && windowStyle !== "solid";
+
+  if (doorKey === "panorama") {
+    const cols = 3;
+    const cw = (w - (cols - 1) * 4) / cols;
+    return (
+      <View style={{ width: w, height: h, flexDirection: "row", gap: 4, overflow: "hidden" }}>
+        {Array.from({ length: cols }).map((_, i) => (
+          <View key={i} style={{ width: cw, height: h, borderRadius: 1, overflow: "hidden", borderWidth: 1.5, borderColor: c.frame }}>
+            <LinearGradient colors={["#C0D4E4CC", "#7A9CB4EE", "#ACC4D4CC"]} locations={[0, 0.5, 1]} style={StyleSheet.absoluteFill} />
+            <LinearGradient colors={[c.lighter, c.base]} style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 14 }} />
+            <View style={{ position: "absolute", top: 10, left: 8, width: cw * 0.25, height: "35%", backgroundColor: "rgba(255,255,255,0.38)", borderRadius: 2, transform: [{ skewY: "-10deg" }] }} />
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  if (doorKey === "roll") {
+    const slats = Math.max(8, Math.round(h / 18));
+    const sh = h / slats;
+    return (
+      <View style={{ width: w, height: h, overflow: "hidden" }}>
+        {Array.from({ length: slats }).map((_, i) => (
+          <LinearGradient key={i} colors={[c.lighter, c.base, c.dark]} locations={[0, 0.4, 1]} style={{ width: w, height: sh, borderBottomWidth: 1, borderBottomColor: c.darker }}>
+            <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1.5, backgroundColor: c.highlight, opacity: 0.6 }} />
+          </LinearGradient>
+        ))}
+      </View>
+    );
+  }
+
+  if (doorKey === "sliding") {
+    const hw = w / 2 - 3;
+    return (
+      <View style={{ width: w, height: h, flexDirection: "row", gap: 6, overflow: "hidden" }}>
+        {[0, 1].map((i) => (
+          <LinearGradient key={i} colors={[c.lighter, c.base, c.dark]} locations={[0, 0.4, 1]} style={{ width: hw, height: h, borderWidth: 1, borderColor: c.frame, borderRadius: 1 }}>
+            <View style={{ position: "absolute", left: "48%", top: 8, bottom: 8, width: 1, backgroundColor: c.darker, opacity: 0.4 }} />
+            <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 2, backgroundColor: c.highlight, opacity: 0.6 }} />
+            {hasWindow && (
+              <View style={{ position: "absolute", top: "18%", left: 10, right: 10, height: "38%", borderRadius: 2, overflow: "hidden", borderWidth: 1, borderColor: c.frame }}>
+                <LinearGradient colors={["#C0D4E4CC", "#7A9CB4EE"]} style={StyleSheet.absoluteFill} />
+                <View style={{ position: "absolute", top: 4, left: 6, width: "35%", height: "30%", backgroundColor: "rgba(255,255,255,0.4)", borderRadius: 1 }} />
+              </View>
+            )}
+          </LinearGradient>
+        ))}
+      </View>
+    );
+  }
+
+  // sectional (default)
+  const panels = 4;
+  const ph = h / panels;
+  return (
+    <View style={{ width: w, height: h, overflow: "hidden" }}>
+      {Array.from({ length: panels }).map((_, i) => (
+        <LinearGradient key={i} colors={[c.lighter, c.base, c.dark]} locations={[0, 0.35, 1]} style={{ width: w, height: ph, borderBottomWidth: i < panels - 1 ? 1.5 : 0, borderBottomColor: c.darker }}>
+          <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 2, backgroundColor: c.highlight, opacity: 0.7 }} />
+          <View style={{ position: "absolute", top: ph * 0.42, left: 10, right: 10, height: 1, backgroundColor: c.darker, opacity: 0.35 }} />
+          <View style={{ position: "absolute", top: ph * 0.44, left: 10, right: 10, height: 1, backgroundColor: c.highlight, opacity: 0.35 }} />
+          {i === 0 && hasWindow && (
+            <View style={{ position: "absolute", bottom: 7, left: 0, right: 0, flexDirection: "row", paddingHorizontal: w * 0.08, gap: 4 }}>
+              {[0, 1, 2, 3].map((j) => (
+                <GlassPane key={j} w={(w * 0.84) / 4 - 4} h={ph * 0.58} fc={c.frame} />
+              ))}
+            </View>
+          )}
+        </LinearGradient>
+      ))}
+    </View>
+  );
+}
+
+// ── Main GarageCompositor ─────────────────────────────────────────────────────
+
+const HANDLE = 24;
+const MIN_PCT = 0.10;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+export default function GarageCompositor({
+  propertyUri,
+  doorKey,
+  color,
+  windowStyle,
+  initialBox,
+  containerWidth,
+  onCapture,
+}: Props) {
+  const colors = useColors();
+  const compositorRef = useRef<View>(null);
+  const containerHeight = Math.round(containerWidth * 0.72);
+
+  const [box, setBox] = useState<Box>(initialBox);
+  const [capturing, setCapturing] = useState(false);
+  const [showHandles, setShowHandles] = useState(true);
+
+  // Mutable refs so PanResponder closures always read latest values
+  const boxRef = useRef(box);
+  boxRef.current = box;
+
+  // ── Pan: move entire box ──────────────────────────────────────────────────
+  const moveStart = useRef<Box>(initialBox);
+  const movePan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        moveStart.current = { ...boxRef.current };
+      },
+      onPanResponderMove: (_, g) => {
+        const s = moveStart.current;
+        const dx = g.dx / containerWidth;
+        const dy = g.dy / containerHeight;
+        setBox({
+          ...s,
+          xPct: clamp(s.xPct + dx, 0, 1 - s.wPct),
+          yPct: clamp(s.yPct + dy, 0, 1 - s.hPct),
+        });
+      },
+    })
+  ).current;
+
+  // ── Pan: corner resize ────────────────────────────────────────────────────
+  const cornerStart = useRef<Box>(initialBox);
+
+  function makeCorner(corner: "TL" | "TR" | "BL" | "BR") {
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        cornerStart.current = { ...boxRef.current };
+      },
+      onPanResponderMove: (_, g) => {
+        const s = cornerStart.current;
+        const dx = g.dx / containerWidth;
+        const dy = g.dy / containerHeight;
+        let { xPct, yPct, wPct, hPct } = s;
+
+        if (corner === "TL") {
+          xPct = clamp(s.xPct + dx, 0, s.xPct + s.wPct - MIN_PCT);
+          yPct = clamp(s.yPct + dy, 0, s.yPct + s.hPct - MIN_PCT);
+          wPct = s.wPct - (xPct - s.xPct);
+          hPct = s.hPct - (yPct - s.yPct);
+        } else if (corner === "TR") {
+          wPct = clamp(s.wPct + dx, MIN_PCT, 1 - s.xPct);
+          yPct = clamp(s.yPct + dy, 0, s.yPct + s.hPct - MIN_PCT);
+          hPct = s.hPct - (yPct - s.yPct);
+        } else if (corner === "BL") {
+          xPct = clamp(s.xPct + dx, 0, s.xPct + s.wPct - MIN_PCT);
+          wPct = s.wPct - (xPct - s.xPct);
+          hPct = clamp(s.hPct + dy, MIN_PCT, 1 - s.yPct);
+        } else {
+          wPct = clamp(s.wPct + dx, MIN_PCT, 1 - s.xPct);
+          hPct = clamp(s.hPct + dy, MIN_PCT, 1 - s.yPct);
+        }
+        setBox({ xPct, yPct, wPct, hPct });
+      },
+    });
+  }
+
+  const tlPan = useRef(makeCorner("TL")).current;
+  const trPan = useRef(makeCorner("TR")).current;
+  const blPan = useRef(makeCorner("BL")).current;
+  const brPan = useRef(makeCorner("BR")).current;
+
+  // ── Capture ───────────────────────────────────────────────────────────────
+  const handleCapture = useCallback(async () => {
+    if (!compositorRef.current) return;
+    setShowHandles(false);
+    setCapturing(true);
+
+    // Let React flush the handle-hide before capture
+    await new Promise<void>((r) => setTimeout(r, 200));
+
+    try {
+      const uri = await captureRef(compositorRef, { format: "jpg", quality: 0.93 });
+      let base64 = "";
+      if (uri.startsWith("data:")) {
+        base64 = uri.split(",")[1] ?? "";
+      } else if (FileSystem.readAsStringAsync) {
+        base64 = await FileSystem.readAsStringAsync(uri, {
+          encoding: "base64" as never,
+        });
+      }
+      if (base64) onCapture(base64);
+    } catch (err) {
+      console.error("GarageCompositor capture error:", err);
+    } finally {
+      setCapturing(false);
+      setShowHandles(true);
+    }
+  }, [onCapture]);
+
+  // ── Pixel coords from box ─────────────────────────────────────────────────
+  const bx = box.xPct * containerWidth;
+  const by = box.yPct * containerHeight;
+  const bw = box.wPct * containerWidth;
+  const bh = box.hPct * containerHeight;
+  const headerH = Math.max(8, bh * 0.055);
+  const jambW = Math.max(5, bw * 0.038);
+  const shadowH = Math.max(6, bh * 0.035);
+
+  return (
+    <View style={{ gap: 10 }}>
+      {/* ── Compositor view ── */}
+      <View
+        ref={compositorRef}
+        style={{
+          width: containerWidth,
+          height: containerHeight,
+          borderRadius: 14,
+          overflow: "hidden",
+          backgroundColor: "#0A0A0A",
+        }}
+      >
+        {/* House photo */}
+        <Image
+          source={{ uri: propertyUri }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+        />
+
+        {/* Recessed wall shadow around the whole opening */}
+        <View
+          style={{
+            position: "absolute",
+            left: bx - 4, top: by - 4,
+            width: bw + 8, height: bh + 8,
+            backgroundColor: "rgba(0,0,0,0.22)",
+            borderRadius: 2,
+          }}
+        />
+
+        {/* Dark garage interior behind door panels */}
+        <View
+          style={{
+            position: "absolute",
+            left: bx + jambW, top: by + headerH,
+            width: bw - jambW * 2, height: bh - headerH,
+            backgroundColor: "#0D0D0D",
+          }}
+        />
+
+        {/* ── Door panel (exact fit to bounding box) ── */}
+        <View
+          style={{
+            position: "absolute",
+            left: bx, top: by,
+            width: bw, height: bh,
+            overflow: "hidden",
+            shadowColor: "#000",
+            shadowOffset: { width: 0, height: 6 },
+            shadowOpacity: 0.55,
+            shadowRadius: 10,
+            elevation: 8,
+          }}
+        >
+          <DoorContent
+            doorKey={doorKey}
+            color={color}
+            windowStyle={windowStyle}
+            width={bw}
+            height={bh}
+          />
+        </View>
+
+        {/* Header track shadow */}
+        <LinearGradient
+          colors={["rgba(0,0,0,0.50)", "rgba(0,0,0,0.0)"]}
+          style={{ position: "absolute", left: bx, top: by, width: bw, height: headerH * 1.5 }}
+          pointerEvents="none"
+        />
+        {/* Left jamb shadow */}
+        <LinearGradient
+          colors={["rgba(0,0,0,0.32)", "transparent"]}
+          start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+          style={{ position: "absolute", left: bx, top: by, width: jambW * 1.6, height: bh }}
+          pointerEvents="none"
+        />
+        {/* Right jamb shadow */}
+        <LinearGradient
+          colors={["transparent", "rgba(0,0,0,0.28)"]}
+          start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+          style={{ position: "absolute", left: bx + bw - jambW * 1.6, top: by, width: jambW * 1.6, height: bh }}
+          pointerEvents="none"
+        />
+
+        {/* Cast shadow on the driveway below */}
+        <View
+          style={{
+            position: "absolute",
+            left: bx + bw * 0.06, top: by + bh,
+            width: bw * 0.88, height: shadowH,
+            backgroundColor: "rgba(0,0,0,0.32)",
+            borderRadius: shadowH / 2,
+          }}
+          pointerEvents="none"
+        />
+
+        {/* ── Adjustment handles (hidden during capture) ── */}
+        {showHandles && (
+          <>
+            {/* Hit area for moving box (inner region, avoids corners) */}
+            <View
+              style={{
+                position: "absolute",
+                left: bx + HANDLE, top: by + HANDLE,
+                width: bw - HANDLE * 2, height: bh - HANDLE * 2,
+              }}
+              {...movePan.panHandlers}
+            />
+
+            {/* Dashed outline */}
+            <View
+              style={{
+                position: "absolute",
+                left: bx, top: by, width: bw, height: bh,
+                borderWidth: 2, borderColor: "rgba(255,215,0,0.9)",
+                borderStyle: "dashed",
+              }}
+              pointerEvents="none"
+            />
+
+            {/* Corner handles */}
+            <View style={[st.handle, { left: bx - HANDLE / 2, top: by - HANDLE / 2 }]} {...tlPan.panHandlers} />
+            <View style={[st.handle, { left: bx + bw - HANDLE / 2, top: by - HANDLE / 2 }]} {...trPan.panHandlers} />
+            <View style={[st.handle, { left: bx - HANDLE / 2, top: by + bh - HANDLE / 2 }]} {...blPan.panHandlers} />
+            <View style={[st.handle, { left: bx + bw - HANDLE / 2, top: by + bh - HANDLE / 2 }]} {...brPan.panHandlers} />
+          </>
+        )}
+      </View>
+
+      {/* ── Hint text ── */}
+      {showHandles && (
+        <Text style={[st.hint, { color: colors.mutedForeground }]}>
+          اسحب داخل الإطار للتحريك • اسحب الزوايا الذهبية لتغيير الحجم
+        </Text>
+      )}
+
+      {/* ── Capture button ── */}
+      <TouchableOpacity
+        style={[st.captureBtn, { backgroundColor: colors.copper, opacity: capturing ? 0.7 : 1 }]}
+        onPress={handleCapture}
+        disabled={capturing}
+        activeOpacity={0.85}
+      >
+        {capturing ? (
+          <ActivityIndicator color="#fff" size="small" />
+        ) : (
+          <>
+            <Ionicons name="camera" size={20} color="#fff" style={{ marginLeft: 8 }} />
+            <Text style={st.captureBtnText}>التقط المعاينة النهائية</Text>
+          </>
+        )}
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  handle: {
+    position: "absolute",
+    width: HANDLE,
+    height: HANDLE,
+    borderRadius: HANDLE / 2,
+    backgroundColor: "#FFD700",
+    borderWidth: 2.5,
+    borderColor: "#fff",
+    shadowColor: "#000",
+    shadowOpacity: 0.45,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 6,
+    zIndex: 30,
+  },
+  hint: {
+    fontSize: 12,
+    textAlign: "center",
+    writingDirection: "rtl",
+    marginTop: -4,
+  },
+  captureBtn: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    padding: 18,
+    borderRadius: 14,
+    shadowColor: "#A67C52",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  captureBtnText: {
+    color: "#fff",
+    fontSize: 17,
+    fontWeight: "700",
+    writingDirection: "rtl",
+  },
+});
