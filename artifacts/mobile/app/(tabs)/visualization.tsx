@@ -37,6 +37,7 @@ export default function VisualizationScreen() {
   const router  = useRouter();
   const {
     originalImageUri,
+    originalImageBase64,
     openingBox,
     dimensions,
     selectedDoor,
@@ -111,13 +112,20 @@ export default function VisualizationScreen() {
 
       try {
         const result = await generateDoorVisualization({
+          // Original house photo as scene base — gives AI full lighting/environment context
+          originalImageBase64: originalImageBase64 ?? undefined,
+          originalMimeType:    "image/jpeg",
+          // Composite for exact door placement reference
           compositeBase64,
-          compositeMimeType: "image/jpeg",
+          compositeMimeType:   "image/jpeg",
+          // Selection
           doorKey:     selectedDoor,
           color:       selectedColor,
           windowStyle: selectedWindowStyle ?? "",
           width:       dimensions?.width  ?? 3.0,
           height:      dimensions?.height ?? 2.1,
+          // Bounding box so AI knows exact door region as percentages
+          openingBox:  openingBox ?? undefined,
         });
 
         if (result.base64 && !result.isMock) {
@@ -144,6 +152,7 @@ export default function VisualizationScreen() {
     },
     [
       selectedDoor, selectedColor, selectedWindowStyle, dimensions,
+      originalImageBase64, openingBox,
       setGeneratedImage, fadeAnim,
     ]
   );
