@@ -390,6 +390,8 @@ Screenshots will be added in the production release.
 MIT License © 2026 Albarak Automatic Doors — Kingdom of Saudi Arabia.
 Developed by Team Logix 🚀
 
+No part of this software may be copied, modified, distributed, or reused without the prior written permission of the Logix team.
+
 ---
 
 <div align="center">
