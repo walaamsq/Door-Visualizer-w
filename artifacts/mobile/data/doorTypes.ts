@@ -1,3 +1,5 @@
+import type { PriceBreakdown } from "@/context/AppContext";
+
 export interface DoorType {
   key: string;
   nameAr: string;
@@ -47,49 +49,58 @@ export function getDoorByKey(key: string): DoorType | undefined {
 }
 
 export const COLORS = [
-  { nameAr: "أبيض", hex: "#F5F5F0", extraPrice: 0 },
-  { nameAr: "أسود", hex: "#1B1B1B", extraPrice: 500 },
+  { nameAr: "أبيض",  hex: "#F5F5F0", extraPrice: 0 },
+  { nameAr: "أسود",  hex: "#1B1B1B", extraPrice: 500 },
   { nameAr: "رمادي", hex: "#808080", extraPrice: 300 },
-  { nameAr: "بيج", hex: "#D8C3A5", extraPrice: 0 },
-  { nameAr: "خشبي", hex: "#8B5E3C", extraPrice: 800 },
+  { nameAr: "بيج",   hex: "#D8C3A5", extraPrice: 0 },
+  { nameAr: "خشبي",  hex: "#8B5E3C", extraPrice: 800 },
 ];
 
 export const WINDOW_STYLES = [
-  { nameAr: "مسطر", key: "flat" },
-  { nameAr: "زجاج بانوراما", key: "panorama" },
-  { nameAr: "صلب بدون نوافذ", key: "solid" },
+  { nameAr: "مسطر",           key: "flat",     extraPrice: 500  },
+  { nameAr: "زجاج بانوراما", key: "panorama", extraPrice: 2000 },
+  { nameAr: "صلب بدون نوافذ", key: "solid",    extraPrice: 0    },
 ];
 
 export const MOTOR_TYPES = [
   { nameAr: "محرك قياسي", key: "standard", extraPrice: 2500, descAr: "موثوق وسهل الصيانة" },
-  { nameAr: "محرك ذكي", key: "smart", extraPrice: 4000, descAr: "تحكم عبر الهاتف وتقنية IoT" },
+  { nameAr: "محرك ذكي",   key: "smart",    extraPrice: 4000, descAr: "تحكم عبر الهاتف وتقنية IoT" },
 ];
 
+export const FRAME_PRICE       = 600;
+export const INSTALLATION_PRICE = 1200;
+
 export function calculatePrice(params: {
-  doorKey: string;
-  width: number;
-  height: number;
-  colorName: string;
-  motorKey: string;
-}): { doorPrice: number; motorPrice: number; customizationPrice: number; total: number } {
+  doorKey:     string;
+  width:       number;
+  height:      number;
+  colorName:   string;
+  motorKey:    string;
+  windowStyle: string;
+}): PriceBreakdown {
   const door = getDoorByKey(params.doorKey);
-  if (!door) return { doorPrice: 0, motorPrice: 0, customizationPrice: 0, total: 0 };
+  if (!door) {
+    return { doorPrice: 0, motorPrice: 0, customizationPrice: 0, windowPrice: 0, framePrice: 0, installationPrice: 0, total: 0 };
+  }
 
-  const baseArea = 3 * 2.5;
-  const actualArea = params.width * params.height;
-  const dimensionFactor = Math.max(1, actualArea / baseArea);
-  const doorPrice = Math.round(door.basePrice * dimensionFactor);
+  const baseArea      = 3 * 2.5;
+  const actualArea    = params.width * params.height;
+  const dimFactor     = Math.max(1, actualArea / baseArea);
+  const doorPrice     = Math.round(door.basePrice * dimFactor);
 
-  const motor = MOTOR_TYPES.find((m) => m.key === params.motorKey);
-  const motorPrice = motor ? motor.extraPrice : 2500;
+  const motor         = MOTOR_TYPES.find((m) => m.key === params.motorKey);
+  const motorPrice    = motor ? motor.extraPrice : 2500;
 
-  const colorObj = COLORS.find((c) => c.nameAr === params.colorName);
+  const colorObj           = COLORS.find((c) => c.nameAr === params.colorName);
   const customizationPrice = colorObj ? colorObj.extraPrice : 0;
 
-  return {
-    doorPrice,
-    motorPrice,
-    customizationPrice,
-    total: doorPrice + motorPrice + customizationPrice,
-  };
+  const windowObj   = WINDOW_STYLES.find((w) => w.nameAr === params.windowStyle);
+  const windowPrice = windowObj ? windowObj.extraPrice : 0;
+
+  const framePrice        = FRAME_PRICE;
+  const installationPrice = INSTALLATION_PRICE;
+
+  const total = doorPrice + motorPrice + customizationPrice + windowPrice + framePrice + installationPrice;
+
+  return { doorPrice, motorPrice, customizationPrice, windowPrice, framePrice, installationPrice, total };
 }

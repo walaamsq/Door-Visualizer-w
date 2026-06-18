@@ -22,6 +22,9 @@ export interface PriceBreakdown {
   doorPrice: number;
   motorPrice: number;
   customizationPrice: number;
+  windowPrice: number;
+  framePrice: number;
+  installationPrice: number;
   total: number;
 }
 
@@ -52,6 +55,7 @@ interface AppContextValue extends AppState {
   setSelectedWindowStyle: (s: string) => void;
   setSelectedMotor: (m: string) => void;
   setGeneratedImage: (base64: string) => void;
+  clearGeneratedImage: () => void;
   setRecommendation: (text: string, score: number) => void;
   setEstimatedPrice: (p: PriceBreakdown) => void;
   setQuoteSubmitted: (v: boolean) => void;
@@ -116,6 +120,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({ ...prev, generatedImageBase64: base64 }));
   }, []);
 
+  const clearGeneratedImage = useCallback(() => {
+    setState((prev) => ({ ...prev, generatedImageBase64: null }));
+  }, []);
+
   const setRecommendation = useCallback((text: string, score: number) => {
     setState((prev) => ({ ...prev, aiRecommendation: text, matchScore: score }));
   }, []);
@@ -145,6 +153,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSelectedWindowStyle,
         setSelectedMotor,
         setGeneratedImage,
+        clearGeneratedImage,
         setRecommendation,
         setEstimatedPrice,
         setQuoteSubmitted,
