@@ -363,14 +363,14 @@ pnpm run typecheck
 
 ---
 
-## 👥 Team
+## 👥 Team — فريق العمل
 
-| Name | Role |
+| الاسم / Name | الدور / Role |
 |---|---|
-| *(Team member 1)* | Full-Stack Development |
-| *(Team member 2)* | AI & Computer Vision |
-| *(Team member 3)* | UI/UX Design |
-| *(Team member 4)* | Business & Product |
+| مريم الناجم | مطور تطبيقات الويب |
+| ولاء الصقر | مطور تطبيقات الويب |
+| مريم الرشيدي | بحث وتطوير الفكرة |
+| وجود الحامد | بحث وتطوير الفكرة |
 
 > Built for **Albarak Automatic Doors** — Kingdom of Saudi Arabia 🇸🇦
 
@@ -393,6 +393,8 @@ pnpm run typecheck
 
 This project is proprietary software developed exclusively for **Albarak Automatic Doors**.
 All rights reserved © 2026 Albarak Automatic Doors — Kingdom of Saudi Arabia.
+
+Developed by **Team Logix** 🚀
 
 ---
 
