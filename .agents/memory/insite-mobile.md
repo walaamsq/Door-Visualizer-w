@@ -35,11 +35,14 @@ All screens inside `app/(tabs)/`, routed via Stack layout.
 - **Never use the API server for image generation** — server cannot read `EXPO_PUBLIC_` env vars at runtime
 - `recommendedDoorKey` must be one of: `sectional | panorama | roll | sliding`
 
-## AI image generation prompt strategy
-- Door type and window/glass spec must appear FIRST in the prompt as "PRIMARY CONSTRAINT ⚠"
-- Per-door window handling: panorama = always full glass (ignore windowStyle); roll/sliding = always solid (no glass); sectional = use windowStyle param
-- Black: must say "MUST appear fully, deeply black — NOT dark grey, NOT charcoal"
-- Models tried in order: gemini-2.0-flash-preview-image-generation → gemini-2.5-flash
+## AI image generation strategy — INPAINTING, not generation
+**Rule:** Send ONLY the original house photo to Gemini. Do NOT send the GarageCompositor composite overlay.
+**Why:** Sending the composite (colored overlay box) makes Gemini think it's working with a render/mockup, causing synthetic-looking output. The original real photo + precise bounding box coordinates + inpainting prompt framing produces photorealistic results where the door looks genuinely installed.
+**Prompt framing:** "SURGICAL PHOTO EDITING — NOT image generation. Edit ONLY the garage opening pixel region. Touch NOTHING outside it. Result must be indistinguishable from a real photo taken after installation."
+**Temperature cascade:** 0.4 (original-only) → 0.7 (original-only) → 0.6 (both images) → 0.5 (fallback model)
+**Models:** gemini-2.0-flash-preview-image-generation (primary ×3 attempts) → gemini-2.5-flash (fallback)
+**Per-door window handling:** panorama = always full glass; roll/sliding = always solid; sectional = use windowStyle param
+**compositeBase64 is kept in VisualizationParams interface** for backward compat but not sent as primary image — only used as 3rd-attempt fallback reference
 
 ## Computer Vision — IS implemented
 `analyzePropertyImage()` in `services/gemini.ts` sends the house photo to Gemini Vision and returns:
