@@ -62,7 +62,9 @@ export default function AnalysisScreen() {
         recommendedDoorKey: analysisDetails.aiRecommendedDoor,
         arabicExplanation: analysisDetails.arabicExplanation,
         confidence: analysisDetails.confidence,
+        confidenceReason: analysisDetails.confidenceReason ?? "",
         box: null,
+        edgesPct: null,
       });
       animateIn();
     } else {
@@ -101,7 +103,9 @@ export default function AnalysisScreen() {
         recommendedDoorKey: "sectional",
         arabicExplanation: "تم استخدام قيم افتراضية — يرجى التحقق من الاتصال بالإنترنت أو إضافة مفتاح Gemini API.",
         confidence: 0.6,
+        confidenceReason: "قيم افتراضية — لم يتم إجراء تحليل فعلي",
         box: null,
+        edgesPct: null,
       };
       setResult(fallback);
       animateIn();
@@ -121,6 +125,7 @@ export default function AnalysisScreen() {
       arabicExplanation: result.arabicExplanation,
       aiRecommendedDoor: result.recommendedDoorKey,
       confidence: result.confidence,
+      confidenceReason: result.confidenceReason,
       garageDetected: result.garageDetected,
     });
     router.push("/(tabs)/door-selection");
@@ -216,10 +221,20 @@ export default function AnalysisScreen() {
                   تحليل الذكاء الاصطناعي — Gemini Vision
                 </Text>
               </View>
-              <View style={[st.confBadge, { backgroundColor: confidenceColor + "20" }]}>
+              <View style={[st.confBadge, { backgroundColor: confidenceColor + "20", borderColor: confidenceColor + "40", borderWidth: 1 }]}>
                 <Text style={[st.confText, { color: confidenceColor }]}>دقة {confidencePct}%</Text>
               </View>
             </View>
+
+            {/* ── Confidence reason ── */}
+            {result.confidenceReason ? (
+              <View style={[st.confReasonRow, { backgroundColor: confidenceColor + "10" }]}>
+                <Ionicons name="information-circle-outline" size={13} color={confidenceColor} />
+                <Text style={[st.confReasonText, { color: confidenceColor }]}>
+                  {result.confidenceReason}
+                </Text>
+              </View>
+            ) : null}
 
             {/* ── المقاس التقديري ── */}
             <View style={[st.dimCard, { backgroundColor: colors.dark }]}>
@@ -438,6 +453,11 @@ const st = StyleSheet.create({
   aiTagText: { fontSize: 12, fontWeight: "600" },
   confBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
   confText: { fontSize: 12, fontWeight: "700" },
+  confReasonRow: {
+    flexDirection: "row-reverse", alignItems: "flex-start", gap: 7,
+    paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, marginTop: -4,
+  },
+  confReasonText: { flex: 1, fontSize: 12, textAlign: "right", writingDirection: "rtl", lineHeight: 18 },
 
   dimCard: { borderRadius: 18, padding: 20, gap: 16 },
   dimCardLabel: { fontSize: 13, fontWeight: "600", textAlign: "right", writingDirection: "rtl" },

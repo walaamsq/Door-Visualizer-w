@@ -8,20 +8,17 @@
  *   Image 2 — our local canvas composite showing the door at the correct
  *              position, size, color, and type (structure reference)
  *
- * We ask Gemini to:
- *   a) Keep every pixel outside the garage opening identical to Image 1
- *   b) Replace the garage opening with a photorealistic door that matches
- *      the structure from Image 2 but with real material textures,
- *      accurate lighting from Image 1, and seamless edge integration
- *
- * This works better than pure inpainting because Gemini can see exactly
- * where the door should be and what type/color to render.
+ * Gemini is instructed to:
+ *   a) Keep every pixel outside the garage opening IDENTICAL to Image 1
+ *   b) Replace the garage opening with a photorealistic door matching
+ *      Image 2 structure — but with real material textures, accurate
+ *      lighting from Image 1, and seamless edge integration
  *
  * Model cascade:
- *   1. gemini-2.0-flash-preview-image-generation  @ temp 0.35 — composite-guided
- *   2. gemini-2.0-flash-preview-image-generation  @ temp 0.55 — composite-guided retry
- *   3. gemini-2.0-flash-preview-image-generation  @ temp 0.4  — original-only fallback
- *   4. gemini-2.5-flash                           @ temp 0.45 — final fallback
+ *   1. gemini-2.0-flash-preview-image-generation  @ temp 0.30 — composite-guided, primary
+ *   2. gemini-2.0-flash-preview-image-generation  @ temp 0.45 — composite-guided retry
+ *   3. gemini-2.0-flash-preview-image-generation  @ temp 0.35 — original-only inpainting
+ *   4. gemini-2.5-flash                           @ temp 0.40 — final fallback
  */
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
@@ -31,59 +28,135 @@ function getApiKey(): string | null {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Door structural descriptions
+// Door structural descriptions — exhaustive physical detail
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DOOR_SPEC: Record<string, { structure: string; material: string; gloss: string }> = {
+const DOOR_SPEC: Record<string, { structure: string; material: string; gloss: string; depth: string }> = {
   sectional: {
     structure:
-      "SECTIONAL OVERHEAD GARAGE DOOR — 4 or 5 horizontal steel panels stacked vertically; " +
-      "visible horizontal panel seams; panels rise on side-wall tracks parallel to the ceiling; " +
-      "rubber weatherseal at the very bottom edge; aluminium frame jamb on all 4 sides",
-    material: "powder-coated steel with a subtle embossed horizontal rib texture on each panel",
-    gloss: "satin",
+      "SECTIONAL OVERHEAD GARAGE DOOR — precisely 4 or 5 horizontal steel panels stacked vertically. " +
+      "Each panel is ~45–55 cm tall. Visible horizontal seam lines between panels with a shallow " +
+      "V-groove shadow. Panels travel upward on side-wall vertical tracks, then curve along horizontal " +
+      "ceiling tracks. Bottom panel has a black EPDM rubber weatherseal strip flush with the floor. " +
+      "Four-sided aluminium jamb frame (60–80 mm wide) borders the entire opening — it is PART of " +
+      "the installation and must be visible at all 4 edges. Hardware: small torsion spring mechanism " +
+      "visible above the top panel if ceiling track is visible.",
+    material:
+      "hot-dip galvanised steel with factory powder-coat finish. Surface has a subtle embossed " +
+      "horizontal micro-rib texture (1–2 mm depth) running across the full width of each panel. " +
+      "This texture catches directional light and creates micro-highlight/shadow bands across the face.",
+    gloss: "satin powder-coat (10–20% gloss) — NOT flat matte, NOT high-gloss mirror",
+    depth:
+      "The door panel face sits ~15–20 cm inside the wall opening plane, creating a visible reveal " +
+      "at the jamb edges. The aluminium jamb frame sits proud of the door face.",
   },
   panorama: {
     structure:
-      "PANORAMIC ALUMINIUM + FULL-GLASS SECTIONAL DOOR — 3 to 4 sections each framed by slim " +
-      "aluminium horizontal rails (≤50 mm); each section filled entirely with clear or lightly " +
-      "tinted tempered glass from top to bottom; overall door face is predominantly glass; " +
-      "door opens overhead on ceiling tracks",
-    material: "anodized aluminium frame with 10 mm tempered glass infill panels",
-    gloss: "semi-gloss aluminium rails; glass panels reflect sky and surroundings",
+      "PANORAMIC ALUMINIUM + FULL-GLASS SECTIONAL DOOR — 3 or 4 horizontal sections. Each section " +
+      "is framed by slim anodised aluminium rails (top rail ≤40 mm, intermediate rails ≤30 mm). " +
+      "Each section is filled ENTIRELY with clear or lightly tinted 10 mm tempered glass from the " +
+      "top rail to the bottom rail — the full section face is glass, not partially glass. " +
+      "The glass area must dominate the door surface (≥85% glass, ≤15% aluminium). " +
+      "Door opens overhead on ceiling-mounted tracks. Bottom rail has a rubber floor seal.",
+    material:
+      "extruded 6063-T5 anodised aluminium rails (silver or dark bronze anodised finish) " +
+      "with 10 mm structural tempered glass infill. Glass edges are polished and sealed with " +
+      "black structural silicone.",
+    gloss:
+      "rails: semi-gloss anodised metal (30–40% reflectance). " +
+      "GLASS PANELS: tempered glass reflects the sky, driveway, and surrounding walls visible in " +
+      "the photo — the reflection must be a mirror image of the actual environment in Image 1, " +
+      "NOT a generic blue gradient or plain sky colour.",
+    depth:
+      "Slim frame sits flush with the wall surface. Glass face is ~5 mm behind the aluminium rails. " +
+      "Visible interior depth through the glass panels (see the garage interior faintly through the glass).",
   },
   roll: {
     structure:
-      "ROLL-UP DOOR — many narrow interlocking horizontal aluminium or steel slats (~7 cm each); " +
-      "slats coil into a cylindrical drum housing at the top of the opening; " +
-      "NO side tracks on the walls; compact drum box visible at top; rubber seal at bottom slat; " +
-      "all slats are solid with no glass windows",
-    material: "roll-formed galvanised steel or extruded aluminium slats",
-    gloss: "satin to matte",
+      "ROLL-UP DOOR — 22–28 narrow horizontal interlocking aluminium slats, each ~65–80 mm tall. " +
+      "Slats coil into a cylindrical drum housing mounted at the top of the opening. " +
+      "The drum box (housing) is visible above the opening — a rectangular metal box ~200–250 mm tall " +
+      "spanning the full width of the opening. NO side tracks on the walls. " +
+      "Bottom slat has a black rubber seal touching the floor. All slats are SOLID — no glass cutouts. " +
+      "Side guides: two slim vertical channel guides (U-profiles) at each side of the opening.",
+    material:
+      "roll-formed galvanised steel or extruded aluminium slats with factory powder-coat. " +
+      "Each slat has a slight rounded convex profile with shadow lines at the interlocking joints.",
+    gloss: "satin to low-gloss (10–25%). Slat joints show narrow shadow lines.",
+    depth:
+      "Slats sit flush with or slightly inside the opening. Drum box protrudes slightly " +
+      "in front of the wall plane at the top.",
   },
   sliding: {
     structure:
-      "SLIDING GATE — two solid rectangular panels that slide horizontally from the centre; " +
-      "each panel covers half the opening width and slides on a floor rail and overhead guide; " +
-      "panels meet flush in the centre when closed; no overhead clearance needed; solid panels",
-    material: "welded steel or aluminium framework with solid sheet metal infill",
-    gloss: "satin",
+      "SLIDING GATE — two equal solid rectangular gate panels that slide horizontally from the " +
+      "centre outward (or one panel slides to one side). Each panel covers half the opening width. " +
+      "Panels glide on a galvanised floor rail (visible at floor level) and an overhead guide track. " +
+      "Panels meet flush at the centre when closed. Panels are solid fabricated steel with vertical " +
+      "or diagonal bracing pattern (welded framework). No overhead clearance mechanism needed.",
+    material:
+      "welded square-section steel tubing framework (50×50 mm) with 1.5–2 mm steel sheet infill " +
+      "panels. Factory powder-coat finish.",
+    gloss: "satin (15–25% gloss)",
+    depth:
+      "Gate panels are ~60–80 mm thick. Floor rail track adds ~30 mm height at ground level. " +
+      "The gate panels stand proud of the opening threshold by ~80–100 mm.",
   },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Colour descriptions
+// Colour descriptions — RAL-accurate, contextual
 // ─────────────────────────────────────────────────────────────────────────────
 
-const COLOR_SPEC: Record<string, { english: string; ral: string; note: string }> = {
-  أبيض:  { english: "Pure White",        ral: "RAL 9016", note: "bright crisp white — NOT cream, NOT off-white, NOT grey" },
-  بيج:   { english: "Sandy Beige",       ral: "RAL 1001", note: "warm sandy desert beige — like warm dune sand" },
-  رمادي: { english: "Window Grey",       ral: "RAL 7040", note: "medium cool grey — NOT charcoal, NOT silver, NOT dark" },
-  أسود:  { english: "Jet Black",         ral: "RAL 9005", note: "⚠ DEEP JET BLACK — zero reflected light, fully unmistakably black — NEVER dark grey or charcoal" },
-  خشبي:  { english: "Natural Woodgrain", ral: "custom",   note: "realistic oak/walnut woodgrain texture; warm brown with clearly visible grain lines" },
-  ذهبي:  { english: "Champagne Gold",    ral: "RAL 1036", note: "warm metallic champagne gold; subtle shimmery sheen like brushed anodised aluminium" },
-  فضي:   { english: "Brushed Silver",    ral: "custom",   note: "brushed aluminium silver; cool metallic like polished anodised aluminium" },
-  أزرق:  { english: "Dark Navy Blue",    ral: "RAL 5011", note: "deep dark navy blue; almost black-blue; rich dark tone" },
+const COLOR_SPEC: Record<string, { english: string; ral: string; note: string; lightBehaviour: string }> = {
+  أبيض:  {
+    english: "Pure White",
+    ral: "RAL 9016",
+    note: "bright crisp white — NOT cream, NOT off-white, NOT warm grey",
+    lightBehaviour: "reflects diffuse light evenly; slight warm tint in direct sunlight; subtle cool shadow tones",
+  },
+  بيج:   {
+    english: "Sandy Beige",
+    ral: "RAL 1001",
+    note: "warm sandy desert beige — like warm dune sand; NOT cream, NOT yellow",
+    lightBehaviour: "warm highlights in sunlight; slightly darker warm-brown in shadow areas",
+  },
+  رمادي: {
+    english: "Window Grey",
+    ral: "RAL 7040",
+    note: "medium cool grey — NOT charcoal, NOT silver, NOT dark steel",
+    lightBehaviour: "neutral mid-grey; highlights appear slightly blue-grey; shadows go dark cool grey",
+  },
+  أسود:  {
+    english: "Jet Black",
+    ral: "RAL 9005",
+    note: "⚠ DEEP JET BLACK — fully and unmistakably black. NEVER dark grey, NEVER charcoal, NEVER dark blue-grey",
+    lightBehaviour: "absorbs most light; only tiny specular highlight visible at the sharpest reflection angle; texture micro-highlights remain dark",
+  },
+  خشبي:  {
+    english: "Natural Woodgrain",
+    ral: "custom foil",
+    note: "realistic warm oak or walnut woodgrain wrap — visible grain lines running horizontally across each panel",
+    lightBehaviour: "warm brown base; grain lines create subtle value variation; slight warm sheen on raised grain",
+  },
+  ذهبي:  {
+    english: "Champagne Gold",
+    ral: "RAL 1036",
+    note: "warm metallic champagne gold — like brushed anodised aluminium with a gold tint",
+    lightBehaviour: "bright warm gold highlights; mid-range warm amber; shadows retain warm golden undertone",
+  },
+  فضي:   {
+    english: "Brushed Silver",
+    ral: "custom",
+    note: "brushed aluminium silver — directional brush texture, cool metallic",
+    lightBehaviour: "bright cool silver highlights perpendicular to brush direction; grey tones at other angles",
+  },
+  أزرق:  {
+    english: "Deep Navy Blue",
+    ral: "RAL 5011",
+    note: "deep dark navy blue — almost black-blue; rich dark tone — NEVER sky blue, NEVER medium blue",
+    lightBehaviour: "very dark base; subtle blue-tinted highlights only at direct specular angle; deep shadow areas",
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -93,33 +166,38 @@ const COLOR_SPEC: Record<string, { english: string; ral: string; note: string }>
 function getWindowSpec(doorKey: string, windowStyle: string): string {
   if (doorKey === "panorama") {
     return (
-      "FULL GLASS (mandatory for panorama type): every section filled with floor-to-ceiling " +
-      "clear or lightly tinted tempered glass — the defining structural feature of this door type"
+      "⚠ MANDATORY FULL GLASS — every section of this door is ENTIRELY glass from rail to rail. " +
+      "The glass panels must reflect the actual sky colour, cloud patterns, and surrounding " +
+      "environment visible in Image 1. The reflection should be like a real mirror-glass facade. " +
+      "Faint interior depth is visible through the glass (dark interior, possibly a car silhouette)."
     );
   }
   if (doorKey === "roll" || doorKey === "sliding") {
-    return "SOLID ONLY: no glass windows or cutouts of any kind — entirely solid metal";
+    return "⚠ SOLID ONLY — zero glass windows, zero cutouts, entirely solid metal surface across every slat/panel.";
   }
   const map: Record<string, string> = {
     "مسطر": (
-      "ONE ROW OF WINDOWS in the top panel only: 4–5 narrow horizontal rectangular windows " +
-      "(~10 cm tall × 40 cm wide), evenly spaced across the full width; " +
-      "every other panel is completely solid steel with ZERO glass"
+      "ONE ROW OF HORIZONTAL WINDOWS in the top panel only. Windows: 4–5 individual panes, " +
+      "each ~80 mm tall × 350–400 mm wide, evenly spaced with 50 mm solid steel dividers between them. " +
+      "Windows are flush-mounted tempered glass with an aluminium sub-frame. " +
+      "Every panel BELOW the top panel is 100% solid steel — ZERO glass, ZERO cutouts. " +
+      "The glass panes reflect the sky and driveway at the angle matching the photo."
     ),
     "زجاج بانوراما": (
-      "LARGE GLASS PANELS: top 2 panels are predominantly glass with aluminium dividers; " +
-      "bottom panels remain solid steel"
+      "LARGE GLASS PANELS in the top TWO panels — each top panel is ~70% glass with aluminium dividers " +
+      "creating 3–4 equal window sections per panel. Bottom panel(s) remain 100% solid steel. " +
+      "Glass reflects the actual sky and surroundings visible in Image 1."
     ),
     "صلب بدون نوافذ": (
-      "NO WINDOWS WHATSOEVER — every single panel is 100% solid steel; " +
-      "ZERO glass, ZERO cutouts, ZERO transparency anywhere on the door surface"
+      "⚠ COMPLETELY SOLID — every single panel surface is 100% solid steel with ZERO glass, " +
+      "ZERO windows, ZERO cutouts, ZERO transparency anywhere on the entire door face."
     ),
   };
   return map[windowStyle] ?? "solid steel panels — no glass windows";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Opening-region description
+// Opening-region description — pixel-precise
 // ─────────────────────────────────────────────────────────────────────────────
 
 function regionDescription(
@@ -127,8 +205,9 @@ function regionDescription(
 ): string {
   if (!box) {
     return (
-      "The garage opening is the main rectangular cavity in the facade — " +
-      "typically centred or slightly off-centre; fills the lower portion of the building face."
+      "TARGET REGION — The garage opening is the main rectangular cavity in the facade. " +
+      "It is typically centred or slightly off-centre and fills the lower portion of the building face. " +
+      "Edit ONLY the pixels inside the garage opening. Preserve every pixel outside it exactly as in Image 1."
     );
   }
   const x1 = Math.round(box.xPct * 100);
@@ -136,19 +215,19 @@ function regionDescription(
   const x2 = Math.round((box.xPct + box.wPct) * 100);
   const y2 = Math.round((box.yPct + box.hPct) * 100);
   return (
-    `Exact garage opening region (as % of image dimensions, precision-measured by computer vision):\n` +
-    `  Left:   ${x1}% from left\n` +
-    `  Right:  ${x2}% from left\n` +
-    `  Top:    ${y1}% from top\n` +
-    `  Bottom: ${y2}% from top\n` +
-    `Edit ONLY the pixels inside this rectangle. Touch NOTHING outside it.`
+    `TARGET REGION — Garage opening coordinates (as % of full image width/height, measured by computer vision):\n` +
+    `  Left edge:   ${x1}% from image left\n` +
+    `  Right edge:  ${x2}% from image left\n` +
+    `  Top edge:    ${y1}% from image top\n` +
+    `  Bottom edge: ${y2}% from image top\n\n` +
+    `⚠ CRITICAL: Edit ONLY the pixels inside this exact rectangle. ` +
+    `Every pixel outside this rectangle must be a perfect copy of Image 1 — ` +
+    `no colour shift, no blur, no brightness change, no added shadows.`
   );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Prompt A — composite-guided (two images): primary strategy
-// Image 1 = original house photo (lighting/background reference)
-// Image 2 = canvas composite (door position/type/color reference)
+// PROMPT A — Composite-guided (two images): PRIMARY strategy
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildCompositeGuidedPrompt(opts: {
@@ -161,77 +240,108 @@ function buildCompositeGuidedPrompt(opts: {
 }): string {
   const { doorKey, color, windowStyle, width, height, box } = opts;
   const door    = DOOR_SPEC[doorKey]  ?? DOOR_SPEC.sectional;
-  const col     = COLOR_SPEC[color]   ?? { english: color, ral: "", note: color };
+  const col     = COLOR_SPEC[color]   ?? { english: color, ral: "", note: color, lightBehaviour: "" };
   const winSpec = getWindowSpec(doorKey, windowStyle);
   const region  = regionDescription(box);
 
-  return `You are a photo retoucher creating a realistic "after installation" preview for a garage door company.
+  return `You are a senior photo compositing artist at a luxury architectural visualization studio.
+Your task: produce a SINGLE photorealistic "after installation" image for a garage door company.
+The result must be INDISTINGUISHABLE from a real on-site installation photograph.
 
 You have been given TWO images:
-• IMAGE 1 — the REAL house photograph. This is the base. Every pixel outside the garage opening must be preserved exactly from this image.
-• IMAGE 2 — a digital composite showing the garage door placed at the correct location, size, and color. Use this ONLY as a reference for the door's position, dimensions, and color. The composite door rendering is rough — your job is to replace it with a photorealistic version.
+• IMAGE 1 — the REAL house photograph. This is the authoritative base image.
+  Every pixel outside the garage opening must be IDENTICAL to this image.
+• IMAGE 2 — a digital composite showing the door position, size, and colour.
+  Use this ONLY as a spatial reference. Replace its crude rendering with photorealistic quality.
 
-══════════════════════════════════════════════════════════════
-YOUR TASK
-══════════════════════════════════════════════════════════════
-Produce a single output image:
-1. Take IMAGE 1 as the base (real house photo — preserve all pixels outside the garage opening)
-2. In the garage opening region (defined below), render a photorealistic version of the garage door shown in IMAGE 2
-3. The result must look like a professional installation photograph — indistinguishable from a real photo taken after the door was physically installed
+════════════════════════════════════════════════════════
+STEP 1 — READ THE SCENE (from Image 1)
+════════════════════════════════════════════════════════
+Before rendering, analyse:
+1. Sun position: identify the sun direction from cast shadows on the ground and walls
+2. Light colour temperature: warm golden (sunrise/sunset) vs neutral white (midday) vs cool overcast
+3. Ambient light: sky colour, reflected light from ground/surrounding walls
+4. Wall surface: exact colour, texture, material of the wall surrounding the garage opening
+5. Ground material at the opening base: concrete, tile, asphalt, brick — colour and texture
+6. Existing shadows: direction and softness of all shadows visible in the scene
 
 ${region}
 
-══════════════════════════════════════════════════════════════
-DOOR TO RENDER (match exactly)
-══════════════════════════════════════════════════════════════
+════════════════════════════════════════════════════════
+STEP 2 — RENDER THE GARAGE DOOR
+════════════════════════════════════════════════════════
 
-TYPE: ${door.structure}
+DOOR TYPE: ${door.structure}
 
-COLOR: ${col.english} (${col.ral})
-${col.note}
+COLOUR: ${col.english} (${col.ral})
+⚠ COLOUR ACCURACY: ${col.note}
+LIGHT BEHAVIOUR ON THIS COLOUR: ${col.lightBehaviour}
 
-GLASS/WINDOWS: ${winSpec}
+GLASS / WINDOWS: ${winSpec}
 
-SURFACE: ${door.gloss} ${door.material}
-REAL SIZE: ${width}m wide × ${height}m tall
+SURFACE MATERIAL: ${door.material}
+SURFACE FINISH: ${door.gloss}
+REAL-WORLD SIZE: ${width}m wide × ${height}m tall
 
-══════════════════════════════════════════════════════════════
-PHOTOREALISM REQUIREMENTS
-══════════════════════════════════════════════════════════════
+PHYSICAL DEPTH: ${door.depth}
 
-LIGHTING (derive from IMAGE 1 — do not invent):
-• Read the sun direction from shadows visible in the house photo
-• Apply identical lighting direction and color temperature to the door surface
-• Lintel (wall header above opening) casts shadow on the top portion of the door
-• Cast shadow below the door bottom rail onto the floor/driveway — consistent with existing ground shadows
-• Side jambs cast shadow on the door face edges, consistent with the wall depth
+════════════════════════════════════════════════════════
+STEP 3 — PHOTOREALISM REQUIREMENTS
+════════════════════════════════════════════════════════
 
-MATERIAL:
-• Painted steel/aluminum: powder-coat surface with subtle directional grain — NOT a flat fill
-• Panels show micro-depth: grooves between panels cast narrow shadows
-• For glass/panoramic: glass reflects the sky color and surroundings from IMAGE 1 — NOT a blue gradient
-• Weatherseal rubber strip at the very bottom edge
+LIGHTING (strictly derived from Image 1 — do NOT invent):
+• Apply the EXACT same sun direction, angle, and colour temperature to the door surface
+• Lintel (wall beam above opening) casts a soft shadow onto the TOP 5–15% of the door face
+• Side jambs cast narrow shadows on the door face near the left and right edges
+• Bottom door rail casts a contact shadow on the floor/driveway (consistent with ground shadows in Image 1)
+• If sunshine is hitting the wall at an angle, the door face has a bright side and a shadow side
 
-EDGE INTEGRATION (most important for realism):
-• The door frame meets the wall with NO visible seam, halo, glow, or hard edge
-• Match the exact wall texture/color at the junction from IMAGE 1
-• The door looks physically bolted into the wall — not floating, not pasted on
+MATERIAL TEXTURE (never a flat fill):
+• Painted steel/aluminium: visible powder-coat surface with the embossed micro-rib texture
+• The texture catches light: bright micro-highlights on raised ribs, narrow shadow lines in grooves between panels
+• Panel joints: narrow (2–3 mm) shadow-gap lines running horizontally across the full door width
+• For glass: reflections are physically accurate — sky colour and position match what is visible in Image 1
+• For woodgrain: horizontal grain lines clearly visible; warm sheen on raised grain; darker grain valleys
 
-DO NOT:
-• Change any pixel outside the garage opening region
-• Change the crop, brightness, white balance, or aspect ratio of the image
-• Add bloom, glow, over-sharpening, HDR effects, or AI-art stylization
-• Make the door look like a 3D render, CAD drawing, or illustration
-• Invent lighting that doesn't match IMAGE 1
+EDGE INTEGRATION (most critical quality factor):
+• The door frame (aluminium jamb) meets the existing wall with ZERO visible seam, halo, glow, or hard paste edge
+• Match the exact wall texture and colour at every junction pixel
+• The door looks physically bolted into the opening — not floating, not pasted on top
+• If the wall has rough stucco/stone/brick, the jamb frame meets it naturally at a clean transition
+• Corner pixels (where horizontal and vertical edges meet) must be sharp and precise
 
-══════════════════════════════════════════════════════════════
+DEPTH & PERSPECTIVE:
+• The door sits INSIDE the wall opening — it has visible depth/reveal at the jamb edges
+• The door face is set back ~15–20 cm from the wall surface plane (creates visible depth shadow)
+• If the photo has any perspective angle, the door must obey the same vanishing point as the building
+
+QUALITY STANDARD:
+• Final result: sharp, high-resolution, no AI softness, no watercolour blending
+• Details: every panel seam visible, every material texture visible, every hardware element present
+• Shadows: physically correct penumbra (soft edges), NOT hard-edged cartoon shadows
+• The image should look like it was photographed by a professional architectural photographer
+
+════════════════════════════════════════════════════════
+ABSOLUTE PROHIBITIONS
+════════════════════════════════════════════════════════
+✗ DO NOT change any pixel outside the garage opening region — not brightness, not colour, not sharpness
+✗ DO NOT crop, zoom, pan, or change the image aspect ratio
+✗ DO NOT add HDR effects, bloom, glow, vignette, or over-sharpening
+✗ DO NOT make it look like a 3D render, CAD drawing, or illustration
+✗ DO NOT add AI-art stylization, painterly softness, or watercolour blending
+✗ DO NOT invent lighting that contradicts what is visible in Image 1
+✗ DO NOT change the door colour — match the specified RAL colour exactly
+
+════════════════════════════════════════════════════════
 OUTPUT
-══════════════════════════════════════════════════════════════
-The complete house photograph — same framing and dimensions as IMAGE 1 — with the ${col.english} ${door.structure.split("—")[0].trim()} installed in the garage opening. Photorealistic. Looks like a real on-site photo.`;
+════════════════════════════════════════════════════════
+The complete house photograph — exact same dimensions and framing as Image 1 — with the
+${col.english} ${door.structure.split("—")[0].trim()} professionally installed in the garage opening.
+Photorealistic. Indistinguishable from a real installation photograph.`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Prompt B — original-only fallback (inpainting framing)
+// PROMPT B — Original-only fallback (inpainting framing)
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildInpaintingPrompt(opts: {
@@ -243,36 +353,53 @@ function buildInpaintingPrompt(opts: {
   box:         { xPct: number; yPct: number; wPct: number; hPct: number } | null | undefined;
 }): string {
   const { doorKey, color, windowStyle, width, height, box } = opts;
-  const door     = DOOR_SPEC[doorKey]  ?? DOOR_SPEC.sectional;
-  const col      = COLOR_SPEC[color]   ?? { english: color, ral: "", note: color };
-  const winSpec  = getWindowSpec(doorKey, windowStyle);
-  const region   = regionDescription(box);
+  const door    = DOOR_SPEC[doorKey]  ?? DOOR_SPEC.sectional;
+  const col     = COLOR_SPEC[color]   ?? { english: color, ral: "", note: color, lightBehaviour: "" };
+  const winSpec = getWindowSpec(doorKey, windowStyle);
+  const region  = regionDescription(box);
 
-  return `You are performing SURGICAL PHOTO EDITING on a real architectural photograph.
+  return `You are a senior photo retoucher performing surgical precision editing on an architectural photograph.
 
-The attached image is a real photograph of a customer's house in Saudi Arabia with an empty garage opening.
-
-Your task: edit this photograph to show what the house would look like AFTER a new automatic garage door is professionally installed. The result must be indistinguishable from a real installation photo.
+The attached image is a real photograph of a property in Saudi Arabia with an empty garage opening.
+Your task: edit the photograph to show the house AFTER a new automatic garage door has been professionally installed.
+The result must be INDISTINGUISHABLE from a real post-installation photograph.
 
 ${region}
 
-DOOR TO INSTALL:
-TYPE: ${door.structure}
-COLOR: ${col.english} (${col.ral}) — ${col.note}
-GLASS: ${winSpec}
-FINISH: ${door.gloss} ${door.material}
-SIZE: ${width}m × ${height}m
+════════════════════════════════════════
+ANALYSE THE SCENE FIRST
+════════════════════════════════════════
+Before editing: identify the sun direction, light colour temperature, wall material/colour,
+and ground texture at the opening — derive all door lighting from these observations.
 
-RULES:
-• Touch ONLY the pixels inside the garage opening region — nothing outside changes
-• Door lighting must match the scene (same sun direction, same color temperature)
-• Door edges integrate seamlessly with the wall — no seam, halo, or hard edge
-• Panel grooves and material texture must be photorealistic — not flat fills
-• For glass panels: reflect the actual sky color visible in the photo
-• Ground shadow below door matches existing ground shadows in the photo
-• No 3D render look, no CGI, no AI-art glow — pure photo realism
+════════════════════════════════════════
+DOOR SPECIFICATION
+════════════════════════════════════════
+TYPE:     ${door.structure}
+COLOUR:   ${col.english} (${col.ral}) — ${col.note}
+LIGHT:    ${col.lightBehaviour}
+GLASS:    ${winSpec}
+FINISH:   ${door.gloss} ${door.material}
+DEPTH:    ${door.depth}
+SIZE:     ${width}m wide × ${height}m tall
 
-OUTPUT: Complete photograph with the ${col.english} garage door installed. Looks like a real photo taken after installation.`;
+════════════════════════════════════════
+PHOTOREALISM RULES
+════════════════════════════════════════
+• Touch ONLY pixels inside the garage opening region — every pixel outside is unchanged
+• Door lighting matches the scene: same sun direction, same colour temperature, same shadow softness
+• Panel seams: visible horizontal shadow-gap lines between each panel
+• Material texture: embossed micro-rib catches directional light — NOT a flat colour fill
+• Lintel above opening casts soft shadow on top of door
+• Contact shadow below door bottom rail on the floor
+• For glass panels: reflect the ACTUAL sky colour and surroundings visible in this photo
+• Door frame (aluminium jamb): clean transition to wall — no halo, no paste-edge, no glow
+• Door sits INSIDE the opening with visible depth reveal at jamb edges
+• No 3D render look, no CGI softness, no AI-art glow — pure photographic realism
+• Sharp, high-resolution result — every material detail crisply rendered
+
+OUTPUT: Complete photograph with the ${col.english} ${door.structure.split("—")[0].trim()} installed.
+Looks exactly like a real photo taken by a photographer immediately after installation.`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -282,7 +409,7 @@ OUTPUT: Complete photograph with the ${col.english} garage door installed. Looks
 export interface VisualizationParams {
   originalImageBase64?: string;
   originalMimeType?:    string;
-  compositeBase64:      string;   // kept for interface compat — not sent to API now
+  compositeBase64:      string;
   compositeMimeType?:   string;
   doorRefBase64?:       string;
   doorKey:              string;
@@ -378,9 +505,9 @@ export async function generateDoorVisualization(
     box:         params.openingBox,
   });
 
-  // Strategy A — composite-guided (primary): send original + composite so the
-  // model can see exactly where the door goes and what it looks like, then
-  // render it photorealistically into the real house photo background.
+  // Strategy A — composite-guided: send original house photo + canvas composite
+  // Model sees exactly where the door goes and what it looks like, then renders
+  // it photorealistically into the real house photo.
   const makePartsCompositeGuided = (): object[] => {
     if (hasOriginal) {
       return [
@@ -389,7 +516,6 @@ export async function generateDoorVisualization(
         { text: compositeGuidePrompt },
       ];
     }
-    // No original — send just the composite and ask to enhance realism
     return [
       { inlineData: { mimeType: params.compositeMimeType ?? "image/jpeg", data: params.compositeBase64 } },
       { text: compositeGuidePrompt },
@@ -413,20 +539,20 @@ export async function generateDoorVisualization(
   const GEN_MODEL = "gemini-2.0-flash-preview-image-generation";
   const FALLBACK  = "gemini-2.5-flash";
 
-  // Attempt 1: composite-guided, low temperature → most faithful integration
-  const r1 = await callGemini(GEN_MODEL, makePartsCompositeGuided(), apiKey, 0.35);
+  // Attempt 1: composite-guided, low temperature — most faithful, sharpest
+  const r1 = await callGemini(GEN_MODEL, makePartsCompositeGuided(), apiKey, 0.30);
   if (r1) return { base64: r1, mimeType: "image/jpeg", isMock: false };
 
   // Attempt 2: composite-guided retry, slightly higher temperature
-  const r2 = await callGemini(GEN_MODEL, makePartsCompositeGuided(), apiKey, 0.55);
+  const r2 = await callGemini(GEN_MODEL, makePartsCompositeGuided(), apiKey, 0.45);
   if (r2) return { base64: r2, mimeType: "image/jpeg", isMock: false };
 
   // Attempt 3: original only, inpainting framing
-  const r3 = await callGemini(GEN_MODEL, makePartsOriginalOnly(), apiKey, 0.4);
+  const r3 = await callGemini(GEN_MODEL, makePartsOriginalOnly(), apiKey, 0.35);
   if (r3) return { base64: r3, mimeType: "image/jpeg", isMock: false };
 
   // Attempt 4: fallback model, composite-guided
-  const r4 = await callGemini(FALLBACK, makePartsCompositeGuided(), apiKey, 0.45);
+  const r4 = await callGemini(FALLBACK, makePartsCompositeGuided(), apiKey, 0.40);
   if (r4) return { base64: r4, mimeType: "image/jpeg", isMock: false };
 
   return {

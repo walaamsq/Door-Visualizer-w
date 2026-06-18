@@ -1,0 +1,64 @@
+The realism has improved, but I want the preview to be even more photorealistic and premium.
+
+Please improve the following:
+
+1. Higher image quality and resolution.
+- Sharper details.
+- Less AI-generated softness.
+- Better texture quality.
+
+2. More realistic garage door materials.
+- Real aluminum texture.
+- Real steel texture.
+- Real glass reflections for panoramic doors.
+- Natural highlights and shadows.
+
+3. Better integration with the house.
+- Match the house lighting exactly.
+- Match the surrounding environment reflections.
+- Add realistic contact shadows around the door frame.
+- Make the door feel physically attached to the building.
+
+4. Preserve the original photo.
+- Keep the original house untouched.
+- Replace only the garage opening area.
+- Avoid regenerating the entire house scene.
+
+5. Premium showroom quality.
+- The result should look like a professional product visualization used by leading garage door companies.
+- Customers should believe the door is already installed.
+
+6. Improve glass realism.
+- Panoramic doors should have realistic transparency and reflections.
+- Reflect the sky, driveway, and surrounding environment naturally.
+
+7. Improve depth and perspective.
+- The door should sit inside the opening, not on top of the image.
+- Add subtle depth, shadows, and realistic framing.
+
+Goal:
+The final preview should look like a real installation photo taken by a photographer, not an AI-generated image.
+
+
+8. Improve measurement accuracy significantly.
+
+Currently the size estimation is not accurate enough for real-world use.
+
+Please improve:
+
+- More accurate garage opening detection.
+- Better edge detection for the left, right, top, and bottom boundaries.
+- More precise width and height estimation.
+- Reduce measurement errors as much as possible.
+- Use perspective correction before calculating dimensions.
+- Use reference objects when available (walls, frames, vehicles, doors, etc.).
+- Display a confidence score for the detected measurements.
+- Allow manual fine-tuning after AI detection.
+- When the user adjusts the frame manually, measurements should update instantly and accurately.
+- The AI should detect the opening automatically, but the user should still be able to make precise corrections.
+
+Goal:
+Measurements should be accurate enough to provide a realistic quotation and door recommendation, not just an approximate visual estimate.
+
+The AI should prioritize accuracy over speed.
+A slightly slower analysis is acceptable if it produces more reliable measurements and a more realistic installation preview.

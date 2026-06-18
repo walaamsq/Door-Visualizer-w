@@ -15,6 +15,7 @@ export interface AnalysisDetails {
   arabicExplanation: string;
   aiRecommendedDoor: string;
   confidence: number;
+  confidenceReason: string;
   garageDetected: boolean;
 }
 
