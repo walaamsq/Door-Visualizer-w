@@ -328,10 +328,46 @@ const DoorContent = React.memo(({
 DoorContent.displayName = "DoorContent";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Scene brightness sampler — reads actual photo pixels around the opening
-// Returns { brightness 0-1, warmth -1..1, rAvg, gAvg, bAvg }
+// Photo-pixel samplers — read actual photograph pixels for scene-adaptive
+// compositing. All functions return safe fallbacks on tainted-canvas error.
 // ─────────────────────────────────────────────────────────────────────────────
 
+type RGB = { r: number; g: number; b: number; valid: boolean };
+
+function sampleRegion(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): RGB {
+  const fb: RGB = { r: 150, g: 140, b: 125, valid: false };
+  if (w < 1 || h < 1) return fb;
+  try {
+    const data = ctx.getImageData(Math.max(0, x), Math.max(0, y), w, h).data;
+    let r = 0, g = 0, b = 0, count = 0;
+    for (let i = 0; i < data.length; i += 16) { r += data[i]; g += data[i+1]; b += data[i+2]; count++; }
+    if (!count) return fb;
+    return { r: r/count, g: g/count, b: b/count, valid: true };
+  } catch { return fb; }
+}
+
+// Sky: top 15% of the frame
+function sampleSky(ctx: CanvasRenderingContext2D, cW: number, cH: number): RGB {
+  return sampleRegion(ctx, 0, 0, cW, Math.max(1, Math.round(cH * 0.15)));
+}
+// Ground/driveway: bottom 10% of the frame
+function sampleGround(ctx: CanvasRenderingContext2D, cW: number, cH: number): RGB {
+  return sampleRegion(ctx, 0, Math.round(cH * 0.90), cW, Math.max(1, Math.round(cH * 0.10)));
+}
+// Wall immediately adjacent to opening edge
+function sampleWallEdge(
+  ctx: CanvasRenderingContext2D,
+  bx: number, by: number, bw: number, bh: number,
+  cW: number, _cH: number,
+  side: "left" | "right" | "top",
+): RGB {
+  const strip = 8; // px to sample from
+  if (side === "left")  return sampleRegion(ctx, Math.max(0, bx - strip * 2), by, strip, bh);
+  if (side === "right") return sampleRegion(ctx, Math.min(cW - strip, bx + bw + strip), by, strip, bh);
+  return sampleRegion(ctx, bx, Math.max(0, by - strip * 2), bw, strip);
+}
+
+// Scene wall stats around opening
 function sampleScene(
   ctx: CanvasRenderingContext2D,
   bx: number, by: number, bw: number, bh: number,
@@ -339,34 +375,56 @@ function sampleScene(
 ): { brightness: number; warmth: number; rAvg: number; gAvg: number; bAvg: number } {
   const fallback = { brightness: 0.55, warmth: 0.05, rAvg: 150, gAvg: 140, bAvg: 125 };
   try {
-    // Sample four strips: above, left, right, below
     const strips: { x: number; y: number; w: number; h: number }[] = [
-      // Above opening
       { x: Math.max(0, bx), y: Math.max(0, by - Math.round(bh * 0.25)),
         w: Math.round(bw), h: Math.min(Math.round(bh * 0.22), by) },
-      // Left of opening
       { x: Math.max(0, bx - Math.round(bw * 0.18)), y: Math.round(by),
         w: Math.min(Math.round(bw * 0.15), bx), h: Math.round(bh) },
-      // Right of opening
       { x: Math.round(bx + bw), y: Math.round(by),
         w: Math.min(Math.round(bw * 0.15), cW - Math.round(bx + bw)), h: Math.round(bh) },
     ].filter(s => s.w > 4 && s.h > 4);
-
     let r = 0, g = 0, b = 0, count = 0;
     for (const s of strips) {
       const data = ctx.getImageData(s.x, s.y, s.w, s.h).data;
-      for (let i = 0; i < data.length; i += 16) { // sample every 4th pixel
-        r += data[i]; g += data[i + 1]; b += data[i + 2]; count++;
-      }
+      for (let i = 0; i < data.length; i += 16) { r += data[i]; g += data[i+1]; b += data[i+2]; count++; }
     }
     if (count === 0) return fallback;
     r /= count; g /= count; b /= count;
     const brightness = Math.min(1, (r * 0.299 + g * 0.587 + b * 0.114) / 255);
-    const warmth = (r - b) / 255; // positive = warm, negative = cool
+    const warmth = (r - b) / 255;
     return { brightness, warmth, rAvg: r, gAvg: g, bAvg: b };
-  } catch {
-    return fallback;
-  }
+  } catch { return fallback; }
+}
+
+// Adds camera-sensor noise to the door area so it matches photo grain
+function addGrain(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, intensity: number): void {
+  try {
+    const id = ctx.getImageData(x, y, w, h);
+    const d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (Math.random() - 0.5) * intensity * 255;
+      d[i]   = Math.max(0, Math.min(255, d[i]   + n));
+      d[i+1] = Math.max(0, Math.min(255, d[i+1] + n));
+      d[i+2] = Math.max(0, Math.min(255, d[i+2] + n));
+    }
+    ctx.putImageData(id, x, y);
+  } catch { /* tainted canvas — skip */ }
+}
+
+// Reduces color saturation of door area (0 = no change, 1 = full gray)
+// Removes the "pure clean color" look of CGI renders
+function desaturateDoor(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, factor: number): void {
+  try {
+    const id = ctx.getImageData(x, y, w, h);
+    const d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = d[i] * 0.299 + d[i+1] * 0.587 + d[i+2] * 0.114;
+      d[i]   = Math.round(d[i]   * (1 - factor) + lum * factor);
+      d[i+1] = Math.round(d[i+1] * (1 - factor) + lum * factor);
+      d[i+2] = Math.round(d[i+2] * (1 - factor) + lum * factor);
+    }
+    ctx.putImageData(id, x, y);
+  } catch { /* tainted canvas — skip */ }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -412,6 +470,22 @@ export async function webCanvasCapture(
     const gsH = Math.max(18, Math.round(bh * 0.12));  // ground shadow height
 
     const draw = () => {
+      // ── 0. Sample the actual photo FIRST (before any drawing) ─────────────
+      // All light/color matching is derived from these real pixel values.
+      const sky    = sampleSky(ctx, cW, cH);
+      const ground = sampleGround(ctx, cW, cH);
+      const scene  = sampleScene(ctx, bx, by, bw, bh, cW, cH);
+      const wallL  = sampleWallEdge(ctx, bx, by, bw, bh, cW, cH, "left");
+      const wallR  = sampleWallEdge(ctx, bx, by, bw, bh, cW, cH, "right");
+      const wallT  = sampleWallEdge(ctx, bx, by, bw, bh, cW, cH, "top");
+
+      // Glass colours derived from actual sky — panorama/windows reflect real sky
+      const glassTop = `rgba(${Math.round(sky.r*0.86)},${Math.round(sky.g*0.88)},${Math.round(sky.b*0.94)},0.88)`;
+      const glassMid = `rgba(${Math.round(sky.r*0.68)},${Math.round(sky.g*0.70)},${Math.round(sky.b*0.78)},0.93)`;
+      const glassBot = `rgba(${Math.round(ground.r*0.72)},${Math.round(ground.g*0.68)},${Math.round(ground.b*0.62)},0.60)`;
+      // Glare brightness adapts to sky (bright sky → bright glare)
+      const glareAlpha = Math.min(0.65, 0.25 + scene.brightness * 0.45);
+
       // ── 1. Photo already on canvas ────────────────────────────────────────
 
       // ── 2. Recessed void (dark background behind door) ───────────────────
@@ -434,82 +508,79 @@ export async function webCanvasCapture(
           pg.addColorStop(0.45, c.s3); pg.addColorStop(0.84, c.s4);
           pg.addColorStop(1, c.s5);
           ctx.fillStyle = pg; ctx.fillRect(bx, py, bw, pH);
-          // Specular top
-          ctx.fillStyle = c.s0; ctx.globalAlpha = 0.80;
-          ctx.fillRect(bx, py, bw, 2.5); ctx.globalAlpha = 1;
+          // Specular top (reduced — real paint is more matte)
+          ctx.fillStyle = c.s0; ctx.globalAlpha = 0.55;
+          ctx.fillRect(bx, py, bw, 2); ctx.globalAlpha = 1;
           // Mid-panel groove
-          ctx.fillStyle = c.s6; ctx.globalAlpha = 0.55;
+          ctx.fillStyle = c.s6; ctx.globalAlpha = 0.50;
           ctx.fillRect(bx + bw * 0.04, py + pH * 0.52, bw * 0.92, 1.5);
           ctx.globalAlpha = 1;
           // Inter-panel gap shadow
           if (i < panels - 1) {
-            const gapG = ctx.createLinearGradient(0, py + pH - 3, 0, py + pH + 2);
+            const gapG = ctx.createLinearGradient(0, py + pH - 3, 0, py + pH + 3);
             gapG.addColorStop(0, c.s6); gapG.addColorStop(1, "transparent");
-            ctx.fillStyle = gapG; ctx.fillRect(bx, py + pH - 3, bw, 5);
+            ctx.fillStyle = gapG; ctx.fillRect(bx, py + pH - 3, bw, 6);
           }
-          // Side bevel AO per panel
-          const aoSL = ctx.createLinearGradient(bx, 0, bx + bw * 0.04, 0);
-          aoSL.addColorStop(0, "rgba(0,0,0,0.22)"); aoSL.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = aoSL; ctx.fillRect(bx, py, bw * 0.04, pH);
-          const aoSR = ctx.createLinearGradient(bx + bw * 0.96, 0, bx + bw, 0);
-          aoSR.addColorStop(0, "rgba(0,0,0,0)"); aoSR.addColorStop(1, "rgba(0,0,0,0.22)");
-          ctx.fillStyle = aoSR; ctx.fillRect(bx + bw * 0.96, py, bw * 0.04, pH);
+          // Side bevel AO per panel (light)
+          const aoSL = ctx.createLinearGradient(bx, 0, bx + bw * 0.03, 0);
+          aoSL.addColorStop(0, "rgba(0,0,0,0.18)"); aoSL.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = aoSL; ctx.fillRect(bx, py, bw * 0.03, pH);
+          const aoSR = ctx.createLinearGradient(bx + bw * 0.97, 0, bx + bw, 0);
+          aoSR.addColorStop(0, "rgba(0,0,0,0)"); aoSR.addColorStop(1, "rgba(0,0,0,0.18)");
+          ctx.fillStyle = aoSR; ctx.fillRect(bx + bw * 0.97, py, bw * 0.03, pH);
         }
-        // Windows (top panel)
+        // Windows — sky-adaptive glass color
         if (hasWin) {
           const pH0 = bh / panels;
           const winY = by + pH0 * 0.14;
           const winH = pH0 * 0.60;
-          const n = 4;
-          const pad = bw * 0.07;
-          const gap = 4;
+          const n = 4; const pad = bw * 0.07; const gap = 4;
           const winW = (bw - pad * 2 - gap * (n - 1)) / n;
           for (let j = 0; j < n; j++) {
             const wx = bx + pad + j * (winW + gap);
             const gG = ctx.createLinearGradient(0, winY, 0, winY + winH);
-            gG.addColorStop(0, "rgba(210,232,248,0.82)");
-            gG.addColorStop(0.5, "rgba(150,188,212,0.92)");
-            gG.addColorStop(1, "rgba(185,210,230,0.82)");
+            gG.addColorStop(0, glassTop); gG.addColorStop(0.55, glassMid); gG.addColorStop(1, glassBot);
             ctx.fillStyle = gG; ctx.fillRect(wx, winY, winW, winH);
             ctx.strokeStyle = c.fr; ctx.lineWidth = 1.5;
             ctx.strokeRect(wx + 0.75, winY + 0.75, winW - 1.5, winH - 1.5);
-            ctx.fillStyle = "rgba(255,255,255,0.48)";
-            ctx.fillRect(wx + 3, winY + 2, winW * 0.30, winH * 0.38);
+            ctx.fillStyle = `rgba(255,255,255,${glareAlpha.toFixed(2)})`;
+            ctx.fillRect(wx + 3, winY + 2, winW * 0.28, winH * 0.35);
           }
         }
         // Handle
         ctx.fillStyle = c.s5;
         ctx.fillRect(bx + bw * 0.37, by + bh * 0.86, bw * 0.26, 7);
-        ctx.fillStyle = c.s2; ctx.globalAlpha = 0.6;
+        ctx.fillStyle = c.s2; ctx.globalAlpha = 0.5;
         ctx.fillRect(bx + bw * 0.37 + 4, by + bh * 0.86 + 1, bw * 0.26 - 8, 2);
         ctx.globalAlpha = 1;
 
       } else if (doorKey === "panorama") {
+        // Panorama: full-glass sections — glass reflects ACTUAL sky color
         const sects = 3; const gap = 5;
         const sW = (bw - gap * (sects - 1)) / sects;
         for (let i = 0; i < sects; i++) {
           const sx = bx + i * (sW + gap);
+          // Aluminum frame
           ctx.fillStyle = c.fr; ctx.fillRect(sx, by, sW, bh);
+          // Glass (sky-sampled)
           const glH = bh * 0.91;
           const glG = ctx.createLinearGradient(0, by, 0, by + glH);
-          glG.addColorStop(0, "rgba(200,228,248,0.94)");
-          glG.addColorStop(0.45, "rgba(150,188,212,0.97)");
-          glG.addColorStop(1, "rgba(175,208,232,0.92)");
+          glG.addColorStop(0, glassTop); glG.addColorStop(0.45, glassMid); glG.addColorStop(1, glassBot);
           ctx.fillStyle = glG; ctx.fillRect(sx + 2.5, by + 2.5, sW - 5, glH - 2.5);
-          // Primary glare
-          ctx.fillStyle = "rgba(255,255,255,0.44)";
-          ctx.fillRect(sx + 8, by + 10, sW * 0.24, glH * 0.40);
+          // Primary glare (diagonal — matches sun direction roughly)
+          ctx.fillStyle = `rgba(255,255,255,${glareAlpha.toFixed(2)})`;
+          ctx.fillRect(sx + 8, by + 10, sW * 0.22, glH * 0.38);
           // Secondary glare
-          ctx.fillStyle = "rgba(255,255,255,0.22)";
-          ctx.fillRect(sx + sW * 0.5, by + 20, sW * 0.14, glH * 0.22);
-          // Top specular
-          ctx.fillStyle = "rgba(255,255,255,0.55)";
+          ctx.fillStyle = `rgba(255,255,255,${(glareAlpha * 0.5).toFixed(2)})`;
+          ctx.fillRect(sx + sW * 0.52, by + 22, sW * 0.12, glH * 0.20);
+          // Top specular line
+          ctx.fillStyle = `rgba(255,255,255,${(glareAlpha * 0.9).toFixed(2)})`;
           ctx.fillRect(sx + 2.5, by + 2.5, sW - 5, 3);
-          // Bottom reflection
-          const brG = ctx.createLinearGradient(0, by + glH * 0.75, 0, by + glH);
-          brG.addColorStop(0, "rgba(255,255,255,0)"); brG.addColorStop(1, "rgba(255,255,255,0.18)");
-          ctx.fillStyle = brG; ctx.fillRect(sx + 2.5, by + glH * 0.75, sW - 5, glH * 0.25);
-          // Bottom rail
+          // Ground reflection in lower glass (tinted warm/ground color)
+          const grG = ctx.createLinearGradient(0, by + glH * 0.62, 0, by + glH);
+          grG.addColorStop(0, "rgba(0,0,0,0)"); grG.addColorStop(1, glassBot);
+          ctx.fillStyle = grG; ctx.fillRect(sx + 2.5, by + glH * 0.62, sW - 5, glH * 0.38);
+          // Bottom aluminum rail
           const rG = ctx.createLinearGradient(0, by + glH, 0, by + bh);
           rG.addColorStop(0, c.s1); rG.addColorStop(0.55, c.s3); rG.addColorStop(1, c.s4);
           ctx.fillStyle = rG; ctx.fillRect(sx, by + glH, sW, bh - glH);
@@ -526,8 +597,8 @@ export async function webCanvasCapture(
           sG.addColorStop(0.88, c.s4); sG.addColorStop(1, c.s5);
           ctx.fillStyle = sG; ctx.fillRect(bx, sy, bw, sH);
           ctx.fillStyle = c.s6; ctx.fillRect(bx, sy + sH - 2, bw, 2);
-          ctx.fillStyle = c.s0; ctx.globalAlpha = 0.72;
-          ctx.fillRect(bx, sy, bw, 2); ctx.globalAlpha = 1;
+          ctx.fillStyle = c.s0; ctx.globalAlpha = 0.50; // reduced specular
+          ctx.fillRect(bx, sy, bw, 1.5); ctx.globalAlpha = 1;
         }
         const barH = Math.max(8, bh * 0.04);
         const bG = ctx.createLinearGradient(0, by + bh - barH, 0, by + bh);
@@ -546,168 +617,156 @@ export async function webCanvasCapture(
           ctx.strokeRect(px + 1, by + 1, hW - 2, bh - 2);
           const rails = 6; const rH = (bh - 20) / rails;
           for (let r = 0; r < rails; r++) {
-            const ry = by + 10 + r * rH;
-            ctx.fillStyle = c.s5; ctx.globalAlpha = 0.55;
-            ctx.fillRect(px, ry, hW, 1.5); ctx.globalAlpha = 1;
+            ctx.fillStyle = c.s5; ctx.globalAlpha = 0.45;
+            ctx.fillRect(px, by + 10 + r * rH, hW, 1.5); ctx.globalAlpha = 1;
           }
           for (const xf of [0.25, 0.5, 0.75]) {
-            ctx.fillStyle = c.s4; ctx.globalAlpha = 0.60;
-            ctx.fillRect(px + hW * xf - 1.5, by + 10, 3, bh - 20);
-            ctx.globalAlpha = 1;
+            ctx.fillStyle = c.s4; ctx.globalAlpha = 0.50;
+            ctx.fillRect(px + hW * xf - 1.5, by + 10, 3, bh - 20); ctx.globalAlpha = 1;
           }
           if (hasWin) {
             const wY = by + bh * 0.20; const wH = bh * 0.38;
             const gG = ctx.createLinearGradient(0, wY, 0, wY + wH);
-            gG.addColorStop(0, "rgba(200,228,248,0.82)");
-            gG.addColorStop(1, "rgba(150,188,212,0.94)");
+            gG.addColorStop(0, glassTop); gG.addColorStop(1, glassMid);
             ctx.fillStyle = gG; ctx.fillRect(px + 8, wY, hW - 16, wH);
             ctx.strokeStyle = c.fr; ctx.lineWidth = 1.5;
             ctx.strokeRect(px + 8, wY, hW - 16, wH);
-            ctx.fillStyle = "rgba(255,255,255,0.40)";
-            ctx.fillRect(px + 14, wY + 4, hW * 0.24, wH * 0.36);
+            ctx.fillStyle = `rgba(255,255,255,${(glareAlpha * 0.75).toFixed(2)})`;
+            ctx.fillRect(px + 14, wY + 4, hW * 0.24, wH * 0.35);
           }
         }
       }
 
       ctx.restore(); // end door clip
 
-      // ── 4. Scene-adaptive tint overlay ────────────────────────────────────
-      // Sample AFTER drawing background but BEFORE returning this region's pixels
-      // We sample already-drawn background around the opening
-      const scene = sampleScene(ctx, bx, by, bw, bh, cW, cH);
-
-      // Brightness correction: if scene is dark, darken door too
-      const brightnessCorr = Math.max(-0.35, Math.min(0.15, scene.brightness - 0.62));
-      if (brightnessCorr < 0) {
-        const alpha = Math.abs(brightnessCorr) * 1.35;
-        ctx.fillStyle = `rgba(0,0,0,${alpha.toFixed(3)})`;
+      // ── 4. Pixel-level post-processing — runs on drawn door pixels ────────
+      // Desaturate 15%: removes the "pure clean render color" CGI look
+      desaturateDoor(ctx, bx, by, bw, bh, 0.15);
+      // Scene-match brightness: bring door luminance close to surrounding wall
+      const brightnessCorr = Math.max(-0.32, Math.min(0.10, scene.brightness - 0.58));
+      if (brightnessCorr < -0.04) {
+        // Darker scene: apply getImageData brightness reduction for pixel accuracy
+        try {
+          const id = ctx.getImageData(bx, by, bw, bh);
+          const d = id.data; const factor = 1 + brightnessCorr * 1.4;
+          for (let i = 0; i < d.length; i += 4) {
+            d[i]   = Math.max(0, Math.round(d[i]   * factor));
+            d[i+1] = Math.max(0, Math.round(d[i+1] * factor));
+            d[i+2] = Math.max(0, Math.round(d[i+2] * factor));
+          }
+          ctx.putImageData(id, bx, by);
+        } catch { /* tainted canvas */ }
+      }
+      // Color temperature tint via overlay (lighter touch than before)
+      if (Math.abs(scene.warmth) > 0.06) {
+        const alpha = Math.min(Math.abs(scene.warmth) * 0.40, 0.10);
+        if (scene.warmth > 0) {
+          ctx.fillStyle = `rgba(${Math.round(scene.rAvg * 0.8)},${Math.round(scene.gAvg * 0.3)},0,${alpha.toFixed(3)})`;
+        } else {
+          ctx.fillStyle = `rgba(0,${Math.round(scene.gAvg * 0.2)},${Math.round(scene.bAvg * 0.8)},${alpha.toFixed(3)})`;
+        }
         ctx.fillRect(bx, by, bw, bh);
       }
+      // Add photo-realistic grain (matches camera sensor noise)
+      addGrain(ctx, bx, by, bw, bh, 0.038);
 
-      // Color temperature tint
-      if (scene.warmth > 0.06) {
-        // Warm scene: add subtle warm tint to door
-        const w = Math.min(scene.warmth * 0.55, 0.12);
-        ctx.fillStyle = `rgba(${Math.round(scene.rAvg)},${Math.round(scene.gAvg * 0.5)},0,${w.toFixed(3)})`;
-        ctx.fillRect(bx, by, bw, bh);
-      } else if (scene.warmth < -0.06) {
-        // Cool scene: add subtle cool tint
-        const w = Math.min(Math.abs(scene.warmth) * 0.45, 0.10);
-        ctx.fillStyle = `rgba(0,0,${Math.round(scene.bAvg)},${w.toFixed(3)})`;
-        ctx.fillRect(bx, by, bw, bh);
+      // ── 5. Wall-color edge blending — dissolves hard clip into wall ────────
+      // The very edge pixels of the door blend with the adjacent wall color.
+      // This removes the visible seam / hard rectangle cut.
+      const blendW = Math.max(5, Math.round(bw * 0.022));
+      const blendH = Math.max(4, Math.round(bh * 0.018));
+      if (wallL.valid) {
+        const lB = ctx.createLinearGradient(bx, 0, bx + blendW, 0);
+        lB.addColorStop(0, `rgba(${Math.round(wallL.r)},${Math.round(wallL.g)},${Math.round(wallL.b)},0.70)`);
+        lB.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = lB; ctx.fillRect(bx, by, blendW, bh);
+      }
+      if (wallR.valid) {
+        const rB = ctx.createLinearGradient(bx + bw - blendW, 0, bx + bw, 0);
+        rB.addColorStop(0, "rgba(0,0,0,0)");
+        rB.addColorStop(1, `rgba(${Math.round(wallR.r)},${Math.round(wallR.g)},${Math.round(wallR.b)},0.70)`);
+        ctx.fillStyle = rB; ctx.fillRect(bx + bw - blendW, by, blendW, bh);
+      }
+      if (wallT.valid) {
+        const tB = ctx.createLinearGradient(0, by, 0, by + blendH);
+        tB.addColorStop(0, `rgba(${Math.round(wallT.r)},${Math.round(wallT.g)},${Math.round(wallT.b)},0.55)`);
+        tB.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = tB; ctx.fillRect(bx, by, bw, blendH);
       }
 
-      // ── 5. Lintel (header) shadow — SHARP top band, fades down ───────────
-      // This is the shadow the wall casts on the top of the door face.
-      // Real garage doors always have this — it proves depth and mounting.
-      const lintelDark = ctx.createLinearGradient(0, by, 0, by + lH * 2.8);
-      lintelDark.addColorStop(0,    "rgba(0,0,0,0.88)");
-      lintelDark.addColorStop(0.12, "rgba(0,0,0,0.72)");
-      lintelDark.addColorStop(0.40, "rgba(0,0,0,0.38)");
-      lintelDark.addColorStop(0.75, "rgba(0,0,0,0.12)");
+      // ── 6. Lintel shadow (calibrated — not over-aggressive) ───────────────
+      const lintelDark = ctx.createLinearGradient(0, by, 0, by + lH * 2.4);
+      lintelDark.addColorStop(0,    "rgba(0,0,0,0.72)");
+      lintelDark.addColorStop(0.15, "rgba(0,0,0,0.55)");
+      lintelDark.addColorStop(0.45, "rgba(0,0,0,0.28)");
+      lintelDark.addColorStop(0.80, "rgba(0,0,0,0.08)");
       lintelDark.addColorStop(1,    "rgba(0,0,0,0)");
       ctx.fillStyle = lintelDark;
-      ctx.fillRect(bx, by, bw, lH * 2.8);
+      ctx.fillRect(bx, by, bw, lH * 2.4);
 
-      // ── 6. Side jamb shadows — recessed side walls ─────────────────────
-      const jDepth = Math.max(fW * 2.5, bw * 0.09);
+      // ── 7. Side jamb shadows ──────────────────────────────────────────────
+      const jDepth = Math.max(fW * 2, bw * 0.08);
       const jaoL = ctx.createLinearGradient(bx, 0, bx + jDepth, 0);
-      jaoL.addColorStop(0,    "rgba(0,0,0,0.82)");
-      jaoL.addColorStop(0.25, "rgba(0,0,0,0.55)");
-      jaoL.addColorStop(0.65, "rgba(0,0,0,0.20)");
-      jaoL.addColorStop(1,    "rgba(0,0,0,0)");
+      jaoL.addColorStop(0, "rgba(0,0,0,0.65)"); jaoL.addColorStop(0.30, "rgba(0,0,0,0.40)");
+      jaoL.addColorStop(0.70, "rgba(0,0,0,0.14)"); jaoL.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = jaoL;
-      ctx.fillRect(bx, by + lH * 0.5, jDepth, bh - lH * 0.5);
+      ctx.fillRect(bx, by + lH * 0.4, jDepth, bh - lH * 0.4);
 
       const jaoR = ctx.createLinearGradient(bx + bw - jDepth, 0, bx + bw, 0);
-      jaoR.addColorStop(0,    "rgba(0,0,0,0)");
-      jaoR.addColorStop(0.35, "rgba(0,0,0,0.20)");
-      jaoR.addColorStop(0.75, "rgba(0,0,0,0.55)");
-      jaoR.addColorStop(1,    "rgba(0,0,0,0.82)");
+      jaoR.addColorStop(0, "rgba(0,0,0,0)"); jaoR.addColorStop(0.30, "rgba(0,0,0,0.14)");
+      jaoR.addColorStop(0.70, "rgba(0,0,0,0.40)"); jaoR.addColorStop(1, "rgba(0,0,0,0.65)");
       ctx.fillStyle = jaoR;
-      ctx.fillRect(bx + bw - jDepth, by + lH * 0.5, jDepth, bh - lH * 0.5);
+      ctx.fillRect(bx + bw - jDepth, by + lH * 0.4, jDepth, bh - lH * 0.4);
 
-      // Bottom AO (door bottom sits in slight shadow)
-      const aoBot = ctx.createLinearGradient(0, by + bh * 0.72, 0, by + bh);
-      aoBot.addColorStop(0, "rgba(0,0,0,0)");
-      aoBot.addColorStop(1, "rgba(0,0,0,0.30)");
-      ctx.fillStyle = aoBot;
-      ctx.fillRect(bx, by + bh * 0.72, bw, bh * 0.28);
+      // Bottom AO
+      const aoBot = ctx.createLinearGradient(0, by + bh * 0.75, 0, by + bh);
+      aoBot.addColorStop(0, "rgba(0,0,0,0)"); aoBot.addColorStop(1, "rgba(0,0,0,0.25)");
+      ctx.fillStyle = aoBot; ctx.fillRect(bx, by + bh * 0.75, bw, bh * 0.25);
 
-      // ── 7. Bottom threshold shadow (strip at very bottom of door) ──────
-      const thrG = ctx.createLinearGradient(0, by + bh - fW * 0.8, 0, by + bh);
-      thrG.addColorStop(0, "rgba(0,0,0,0)");
-      thrG.addColorStop(1, "rgba(0,0,0,0.55)");
-      ctx.fillStyle = thrG;
-      ctx.fillRect(bx, by + bh - fW * 0.8, bw, fW * 0.8);
-
-      // ── 8. Door frame border strips ───────────────────────────────────
-      // Left jamb strip (aluminum/steel frame)
+      // ── 8. Door frame border strips ───────────────────────────────────────
       const lfG = ctx.createLinearGradient(bx, 0, bx + fW, 0);
-      lfG.addColorStop(0,   "rgba(30,30,30,0.90)");
-      lfG.addColorStop(0.4, "rgba(60,55,50,0.75)");
-      lfG.addColorStop(0.8, "rgba(80,75,70,0.40)");
-      lfG.addColorStop(1,   "rgba(80,75,70,0)");
+      lfG.addColorStop(0, "rgba(20,18,15,0.85)"); lfG.addColorStop(0.45, "rgba(50,45,40,0.60)");
+      lfG.addColorStop(0.85, "rgba(70,65,60,0.28)"); lfG.addColorStop(1, "rgba(70,65,60,0)");
       ctx.fillStyle = lfG; ctx.fillRect(bx, by, fW, bh);
 
-      // Right jamb strip
       const rfG = ctx.createLinearGradient(bx + bw - fW, 0, bx + bw, 0);
-      rfG.addColorStop(0,   "rgba(80,75,70,0)");
-      rfG.addColorStop(0.2, "rgba(80,75,70,0.40)");
-      rfG.addColorStop(0.6, "rgba(60,55,50,0.75)");
-      rfG.addColorStop(1,   "rgba(30,30,30,0.90)");
+      rfG.addColorStop(0, "rgba(70,65,60,0)"); rfG.addColorStop(0.15, "rgba(70,65,60,0.28)");
+      rfG.addColorStop(0.55, "rgba(50,45,40,0.60)"); rfG.addColorStop(1, "rgba(20,18,15,0.85)");
       ctx.fillStyle = rfG; ctx.fillRect(bx + bw - fW, by, fW, bh);
 
-      // ── 9. Frame inner bevel highlights ──────────────────────────────
-      // Left edge bright strip (light catching left face of jamb)
-      ctx.fillStyle = "rgba(255,255,255,0.14)";
-      ctx.fillRect(bx, by, 2, bh);
-      // Right edge (in shadow — darker)
-      ctx.fillStyle = "rgba(0,0,0,0.20)";
-      ctx.fillRect(bx + bw - 2, by, 2, bh);
-      // Top lintel face bright line
-      ctx.fillStyle = "rgba(255,255,255,0.12)";
-      ctx.fillRect(bx, by, bw, 2);
+      // ── 9. Frame bevel highlights ─────────────────────────────────────────
+      ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect(bx, by, 2, bh);
+      ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fillRect(bx + bw - 2, by, 2, bh);
+      ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fillRect(bx, by, bw, 2);
 
-      // ── 10. Ground cast shadow ────────────────────────────────────────
-      // Door bottom casts shadow on driveway/floor below
+      // ── 10. Ground cast shadow ─────────────────────────────────────────────
       ctx.save();
       const gsG = ctx.createLinearGradient(0, by + bh, 0, by + bh + gsH);
-      gsG.addColorStop(0,    "rgba(0,0,0,0.65)");
-      gsG.addColorStop(0.20, "rgba(0,0,0,0.40)");
-      gsG.addColorStop(0.55, "rgba(0,0,0,0.18)");
-      gsG.addColorStop(1,    "rgba(0,0,0,0)");
-      // Widen shadow slightly (spreads at ground)
-      const spread = bw * 0.06;
-      ctx.fillStyle = gsG;
-      ctx.fillRect(bx - spread, by + bh, bw + spread * 2, gsH);
+      gsG.addColorStop(0, "rgba(0,0,0,0.55)"); gsG.addColorStop(0.22, "rgba(0,0,0,0.32)");
+      gsG.addColorStop(0.58, "rgba(0,0,0,0.14)"); gsG.addColorStop(1, "rgba(0,0,0,0)");
+      const spread = bw * 0.05;
+      ctx.fillStyle = gsG; ctx.fillRect(bx - spread, by + bh, bw + spread * 2, gsH);
       ctx.restore();
 
-      // ── 11. Outer vignette around opening ─────────────────────────────
-      // Darkens the wall immediately adjacent to the opening — creates depth
-      const vW = bw * 0.055; const vH = bh * 0.06;
-      // Top-left corner halo
-      const tlG = ctx.createRadialGradient(bx, by, 0, bx, by, vW * 1.8);
-      tlG.addColorStop(0, "rgba(0,0,0,0.40)"); tlG.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = tlG; ctx.fillRect(bx - vW, by - vH, vW * 2, vH * 2);
-      // Top-right
-      const trG = ctx.createRadialGradient(bx + bw, by, 0, bx + bw, by, vW * 1.8);
-      trG.addColorStop(0, "rgba(0,0,0,0.40)"); trG.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = trG; ctx.fillRect(bx + bw - vW, by - vH, vW * 2, vH * 2);
+      // ── 11. Outer wall vignette ───────────────────────────────────────────
+      const vW = bw * 0.05; const vH = bh * 0.05;
+      const tlV = ctx.createRadialGradient(bx, by, 0, bx, by, vW * 1.6);
+      tlV.addColorStop(0, "rgba(0,0,0,0.32)"); tlV.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = tlV; ctx.fillRect(bx - vW, by - vH, vW * 2, vH * 2);
+      const trV = ctx.createRadialGradient(bx + bw, by, 0, bx + bw, by, vW * 1.6);
+      trV.addColorStop(0, "rgba(0,0,0,0.32)"); trV.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = trV; ctx.fillRect(bx + bw - vW, by - vH, vW * 2, vH * 2);
 
-      // ── 12. Micro edge feather — soften the opening boundary ──────────
+      // ── 12. Micro edge feather ────────────────────────────────────────────
       const ef = 3;
-      // Left
       const lFe = ctx.createLinearGradient(bx - ef, 0, bx + ef, 0);
-      lFe.addColorStop(0, "rgba(0,0,0,0)"); lFe.addColorStop(1, "rgba(0,0,0,0.12)");
+      lFe.addColorStop(0, "rgba(0,0,0,0)"); lFe.addColorStop(1, "rgba(0,0,0,0.10)");
       ctx.fillStyle = lFe; ctx.fillRect(bx - ef, by, ef * 2, bh);
-      // Right
       const rFe = ctx.createLinearGradient(bx + bw - ef, 0, bx + bw + ef, 0);
-      rFe.addColorStop(0, "rgba(0,0,0,0.12)"); rFe.addColorStop(1, "rgba(0,0,0,0)");
+      rFe.addColorStop(0, "rgba(0,0,0,0.10)"); rFe.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = rFe; ctx.fillRect(bx + bw - ef, by, ef * 2, bh);
-      // Top
       const tFe = ctx.createLinearGradient(0, by - ef, 0, by + ef);
-      tFe.addColorStop(0, "rgba(0,0,0,0)"); tFe.addColorStop(1, "rgba(0,0,0,0.10)");
+      tFe.addColorStop(0, "rgba(0,0,0,0)"); tFe.addColorStop(1, "rgba(0,0,0,0.08)");
       ctx.fillStyle = tFe; ctx.fillRect(bx, by - ef, bw, ef * 2);
 
       resolve(canvas.toDataURL("image/jpeg", 0.96).split(",")[1] ?? "");

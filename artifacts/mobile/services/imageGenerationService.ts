@@ -1,19 +1,27 @@
 /**
  * Photorealistic garage door installation preview — Albarak Doors
  *
- * Core strategy: PHOTO EDITING (inpainting), not image generation.
+ * Core strategy: COMPOSITE-GUIDED PHOTO ENHANCEMENT
  *
- * We send ONLY the original house photograph.
- * We tell the model to surgically edit ONLY the garage opening region.
- * Everything outside the opening must remain pixel-perfect identical.
+ * We send TWO images to Gemini:
+ *   Image 1 — the real house photograph (background / lighting reference)
+ *   Image 2 — our local canvas composite showing the door at the correct
+ *              position, size, color, and type (structure reference)
  *
- * This produces results that look like real "before/after installation" photos,
- * not renders or Photoshop overlays.
+ * We ask Gemini to:
+ *   a) Keep every pixel outside the garage opening identical to Image 1
+ *   b) Replace the garage opening with a photorealistic door that matches
+ *      the structure from Image 2 but with real material textures,
+ *      accurate lighting from Image 1, and seamless edge integration
+ *
+ * This works better than pure inpainting because Gemini can see exactly
+ * where the door should be and what type/color to render.
  *
  * Model cascade:
- *   1. gemini-2.0-flash-preview-image-generation  @ temp 0.4 — faithful editing
- *   2. gemini-2.0-flash-preview-image-generation  @ temp 0.7 — wider search
- *   3. gemini-2.5-flash                           @ temp 0.5 — fallback
+ *   1. gemini-2.0-flash-preview-image-generation  @ temp 0.35 — composite-guided
+ *   2. gemini-2.0-flash-preview-image-generation  @ temp 0.55 — composite-guided retry
+ *   3. gemini-2.0-flash-preview-image-generation  @ temp 0.4  — original-only fallback
+ *   4. gemini-2.5-flash                           @ temp 0.45 — final fallback
  */
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
@@ -138,7 +146,92 @@ function regionDescription(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Master prompt — photo-editing / inpainting framing
+// Prompt A — composite-guided (two images): primary strategy
+// Image 1 = original house photo (lighting/background reference)
+// Image 2 = canvas composite (door position/type/color reference)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function buildCompositeGuidedPrompt(opts: {
+  doorKey:     string;
+  color:       string;
+  windowStyle: string;
+  width:       number;
+  height:      number;
+  box:         { xPct: number; yPct: number; wPct: number; hPct: number } | null | undefined;
+}): string {
+  const { doorKey, color, windowStyle, width, height, box } = opts;
+  const door    = DOOR_SPEC[doorKey]  ?? DOOR_SPEC.sectional;
+  const col     = COLOR_SPEC[color]   ?? { english: color, ral: "", note: color };
+  const winSpec = getWindowSpec(doorKey, windowStyle);
+  const region  = regionDescription(box);
+
+  return `You are a photo retoucher creating a realistic "after installation" preview for a garage door company.
+
+You have been given TWO images:
+• IMAGE 1 — the REAL house photograph. This is the base. Every pixel outside the garage opening must be preserved exactly from this image.
+• IMAGE 2 — a digital composite showing the garage door placed at the correct location, size, and color. Use this ONLY as a reference for the door's position, dimensions, and color. The composite door rendering is rough — your job is to replace it with a photorealistic version.
+
+══════════════════════════════════════════════════════════════
+YOUR TASK
+══════════════════════════════════════════════════════════════
+Produce a single output image:
+1. Take IMAGE 1 as the base (real house photo — preserve all pixels outside the garage opening)
+2. In the garage opening region (defined below), render a photorealistic version of the garage door shown in IMAGE 2
+3. The result must look like a professional installation photograph — indistinguishable from a real photo taken after the door was physically installed
+
+${region}
+
+══════════════════════════════════════════════════════════════
+DOOR TO RENDER (match exactly)
+══════════════════════════════════════════════════════════════
+
+TYPE: ${door.structure}
+
+COLOR: ${col.english} (${col.ral})
+${col.note}
+
+GLASS/WINDOWS: ${winSpec}
+
+SURFACE: ${door.gloss} ${door.material}
+REAL SIZE: ${width}m wide × ${height}m tall
+
+══════════════════════════════════════════════════════════════
+PHOTOREALISM REQUIREMENTS
+══════════════════════════════════════════════════════════════
+
+LIGHTING (derive from IMAGE 1 — do not invent):
+• Read the sun direction from shadows visible in the house photo
+• Apply identical lighting direction and color temperature to the door surface
+• Lintel (wall header above opening) casts shadow on the top portion of the door
+• Cast shadow below the door bottom rail onto the floor/driveway — consistent with existing ground shadows
+• Side jambs cast shadow on the door face edges, consistent with the wall depth
+
+MATERIAL:
+• Painted steel/aluminum: powder-coat surface with subtle directional grain — NOT a flat fill
+• Panels show micro-depth: grooves between panels cast narrow shadows
+• For glass/panoramic: glass reflects the sky color and surroundings from IMAGE 1 — NOT a blue gradient
+• Weatherseal rubber strip at the very bottom edge
+
+EDGE INTEGRATION (most important for realism):
+• The door frame meets the wall with NO visible seam, halo, glow, or hard edge
+• Match the exact wall texture/color at the junction from IMAGE 1
+• The door looks physically bolted into the wall — not floating, not pasted on
+
+DO NOT:
+• Change any pixel outside the garage opening region
+• Change the crop, brightness, white balance, or aspect ratio of the image
+• Add bloom, glow, over-sharpening, HDR effects, or AI-art stylization
+• Make the door look like a 3D render, CAD drawing, or illustration
+• Invent lighting that doesn't match IMAGE 1
+
+══════════════════════════════════════════════════════════════
+OUTPUT
+══════════════════════════════════════════════════════════════
+The complete house photograph — same framing and dimensions as IMAGE 1 — with the ${col.english} ${door.structure.split("—")[0].trim()} installed in the garage opening. Photorealistic. Looks like a real on-site photo.`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Prompt B — original-only fallback (inpainting framing)
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildInpaintingPrompt(opts: {
@@ -157,95 +250,29 @@ function buildInpaintingPrompt(opts: {
 
   return `You are performing SURGICAL PHOTO EDITING on a real architectural photograph.
 
-This is NOT image generation. This is NOT creative art. This is precision inpainting.
+The attached image is a real photograph of a customer's house in Saudi Arabia with an empty garage opening.
 
-══════════════════════════════════════════════════════════════
-TASK
-══════════════════════════════════════════════════════════════
-The attached image is a real photograph of a customer's house in Saudi Arabia.
-The house has an empty garage opening (no door installed yet).
+Your task: edit this photograph to show what the house would look like AFTER a new automatic garage door is professionally installed. The result must be indistinguishable from a real installation photo.
 
-Your task: edit this photograph to show what the house would look like AFTER a new automatic garage door is professionally installed.
-
-The edit must be indistinguishable from a real photograph taken after the door was physically installed.
-Customers use this preview to make a purchase decision — photographic realism is mandatory.
-
-══════════════════════════════════════════════════════════════
-WHAT TO EDIT — THE GARAGE OPENING REGION ONLY
-══════════════════════════════════════════════════════════════
 ${region}
 
-Replace the interior of this region with the specified garage door.
-Do NOT touch any pixels outside this region — walls, ground, sky, windows, plants stay IDENTICAL to the original photo.
+DOOR TO INSTALL:
+TYPE: ${door.structure}
+COLOR: ${col.english} (${col.ral}) — ${col.note}
+GLASS: ${winSpec}
+FINISH: ${door.gloss} ${door.material}
+SIZE: ${width}m × ${height}m
 
-══════════════════════════════════════════════════════════════
-DOOR SPECIFICATION (match exactly — no substitutions)
-══════════════════════════════════════════════════════════════
+RULES:
+• Touch ONLY the pixels inside the garage opening region — nothing outside changes
+• Door lighting must match the scene (same sun direction, same color temperature)
+• Door edges integrate seamlessly with the wall — no seam, halo, or hard edge
+• Panel grooves and material texture must be photorealistic — not flat fills
+• For glass panels: reflect the actual sky color visible in the photo
+• Ground shadow below door matches existing ground shadows in the photo
+• No 3D render look, no CGI, no AI-art glow — pure photo realism
 
-TYPE:
-${door.structure}
-
-COLOR: ${col.english} (${col.ral})
-${col.note}
-
-WINDOWS/GLASS:
-${winSpec}
-
-MATERIAL/FINISH: ${door.gloss} ${door.material}
-
-REAL-WORLD SIZE: ${width}m wide × ${height}m tall
-
-══════════════════════════════════════════════════════════════
-PHOTOREALISM RULES (all mandatory)
-══════════════════════════════════════════════════════════════
-
-PERSPECTIVE & FIT
-• The door must fill the opening completely — no gaps at top, bottom, or sides
-• The door surface must follow the same perspective/vanishing-point as the surrounding wall
-• If the wall appears at a slight angle, the door panels recede at the same angle
-• Bottom rail sits flush on the floor/driveway — no floating effect
-• The door frame/jamb integrates seamlessly with the existing wall reveal
-
-LIGHTING & SHADOWS (extract from the photo — do not invent)
-• Identify the sun/light direction from shadows and highlights already visible in the photo
-• Apply the same lighting to the door surface (same direction, same colour temperature)
-• Cast a shadow below the bottom rail consistent with existing ground shadows in the photo
-• Cast a lintel shadow at the top where wall overhangs the opening (if present in photo)
-• Side jamb shadows match the depth of the wall reveal visible in the photo
-• For metallic/white doors: add a subtle specular highlight where the light source would hit
-• For glass panels: partial sky reflection + slight dark interior visible through glass
-
-TEXTURE & DETAIL
-• Panel grooves, ridges, and seams have micro-depth and micro-shadow — not flat
-• Hardware (springs, tracks if visible, weather seal) rendered realistically
-• Powder-coat or anodised surface shows real material texture, not a flat fill
-• Any woodgrain shows realistic wood grain lines, not a pattern tile
-
-EDGE BLENDING
-• The boundary between door frame and wall must have ZERO visible seam, halo, or hard edge
-• Natural transition: door frame paint meets wall paint exactly as in real construction
-• If the existing wall has texture (stucco, paint, cladding), the frame edge integrates cleanly
-• No soft blur or feathering at the edge — sharp and real like a physical installation
-
-WHAT NOT TO DO
-• Do NOT re-render, recolour, or stylize any part of the image outside the garage opening
-• Do NOT add any AI-art glow, bloom, HDR effect, or over-sharpening
-• Do NOT change the image crop, aspect ratio, brightness, white balance, or vignette
-• Do NOT make the door look like a 3D render, CAD image, or illustration
-• Do NOT add a reflection gradient on the door that doesn't match the scene lighting
-• Do NOT allow the door to float — it must be firmly grounded
-
-══════════════════════════════════════════════════════════════
-VERIFICATION BEFORE OUTPUT
-══════════════════════════════════════════════════════════════
-✓ Door type matches: ${door.structure.split("—")[0].trim()}
-✓ Colour: ${col.english} — ${col.note}
-✓ Glass/windows: ${winSpec.split(":")[0]}
-✓ Every pixel OUTSIDE the garage opening is identical to the input photo
-✓ The result looks like a real on-site photograph, not a render
-✓ No floating door, no mismatched perspective, no CGI appearance
-
-OUTPUT: The complete photograph — same dimensions, same framing as the input — with the garage door installed. Photorealistic. Like a real photo taken after installation.`;
+OUTPUT: Complete photograph with the ${col.english} garage door installed. Looks like a real photo taken after installation.`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -330,7 +357,19 @@ export async function generateDoorVisualization(
     };
   }
 
-  const prompt = buildInpaintingPrompt({
+  const hasOriginal =
+    typeof params.originalImageBase64 === "string" &&
+    params.originalImageBase64.length > 200;
+
+  const compositeGuidePrompt = buildCompositeGuidedPrompt({
+    doorKey:     params.doorKey,
+    color:       params.color,
+    windowStyle: params.windowStyle,
+    width:       params.width,
+    height:      params.height,
+    box:         params.openingBox,
+  });
+  const inpaintPrompt = buildInpaintingPrompt({
     doorKey:     params.doorKey,
     color:       params.color,
     windowStyle: params.windowStyle,
@@ -339,59 +378,55 @@ export async function generateDoorVisualization(
     box:         params.openingBox,
   });
 
-  // ── Send ONLY the original house photo as the image reference.
-  // Sending the compositor composite (colored overlay) trains the model to think
-  // it's working with a render/mockup, which causes a synthetic-looking output.
-  // The original photo alone + precise coordinates + inpainting prompt produces
-  // the most photorealistic results with Gemini's editing capability.
-  const hasOriginal =
-    typeof params.originalImageBase64 === "string" &&
-    params.originalImageBase64.length > 200;
+  // Strategy A — composite-guided (primary): send original + composite so the
+  // model can see exactly where the door goes and what it looks like, then
+  // render it photorealistically into the real house photo background.
+  const makePartsCompositeGuided = (): object[] => {
+    if (hasOriginal) {
+      return [
+        { inlineData: { mimeType: params.originalMimeType ?? "image/jpeg",  data: params.originalImageBase64! } },
+        { inlineData: { mimeType: params.compositeMimeType ?? "image/jpeg", data: params.compositeBase64 } },
+        { text: compositeGuidePrompt },
+      ];
+    }
+    // No original — send just the composite and ask to enhance realism
+    return [
+      { inlineData: { mimeType: params.compositeMimeType ?? "image/jpeg", data: params.compositeBase64 } },
+      { text: compositeGuidePrompt },
+    ];
+  };
 
-  // Build parts: always put the image first, then the instruction
+  // Strategy B — original only, inpainting framing
   const makePartsOriginalOnly = (): object[] => {
     if (hasOriginal) {
       return [
         { inlineData: { mimeType: params.originalMimeType ?? "image/jpeg", data: params.originalImageBase64! } },
-        { text: prompt },
+        { text: inpaintPrompt },
       ];
     }
-    // Fallback: no original → send composite as the base image with a degraded prompt
     return [
       { inlineData: { mimeType: params.compositeMimeType ?? "image/jpeg", data: params.compositeBase64 } },
-      { text: prompt },
+      { text: inpaintPrompt },
     ];
-  };
-
-  // Build parts with both images as a secondary strategy if original-only fails
-  const makePartsBothImages = (): object[] => {
-    if (hasOriginal) {
-      return [
-        { inlineData: { mimeType: params.originalMimeType ?? "image/jpeg", data: params.originalImageBase64! } },
-        { inlineData: { mimeType: params.compositeMimeType ?? "image/jpeg", data: params.compositeBase64 } },
-        { text: prompt + "\n\nNote: Image 1 = original house photo (this is the base — preserve everything outside the opening). Image 2 = placement reference showing the door region boundary." },
-      ];
-    }
-    return makePartsOriginalOnly();
   };
 
   const GEN_MODEL = "gemini-2.0-flash-preview-image-generation";
   const FALLBACK  = "gemini-2.5-flash";
 
-  // Attempt 1: original photo only, low temperature → most faithful edit
-  const r1 = await callGemini(GEN_MODEL, makePartsOriginalOnly(), apiKey, 0.4);
+  // Attempt 1: composite-guided, low temperature → most faithful integration
+  const r1 = await callGemini(GEN_MODEL, makePartsCompositeGuided(), apiKey, 0.35);
   if (r1) return { base64: r1, mimeType: "image/jpeg", isMock: false };
 
-  // Attempt 2: original photo only, slightly higher temperature
-  const r2 = await callGemini(GEN_MODEL, makePartsOriginalOnly(), apiKey, 0.7);
+  // Attempt 2: composite-guided retry, slightly higher temperature
+  const r2 = await callGemini(GEN_MODEL, makePartsCompositeGuided(), apiKey, 0.55);
   if (r2) return { base64: r2, mimeType: "image/jpeg", isMock: false };
 
-  // Attempt 3: both images, medium temperature
-  const r3 = await callGemini(GEN_MODEL, makePartsBothImages(), apiKey, 0.6);
+  // Attempt 3: original only, inpainting framing
+  const r3 = await callGemini(GEN_MODEL, makePartsOriginalOnly(), apiKey, 0.4);
   if (r3) return { base64: r3, mimeType: "image/jpeg", isMock: false };
 
-  // Attempt 4: fallback model with original only
-  const r4 = await callGemini(FALLBACK, makePartsOriginalOnly(), apiKey, 0.5);
+  // Attempt 4: fallback model, composite-guided
+  const r4 = await callGemini(FALLBACK, makePartsCompositeGuided(), apiKey, 0.45);
   if (r4) return { base64: r4, mimeType: "image/jpeg", isMock: false };
 
   return {
