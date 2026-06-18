@@ -1,5 +1,4 @@
 uploads = []
-outputs = []
 
 [[generated]]
 id = "lbrjJvovnFrEW_uCdNwxv"
@@ -24,3 +23,9 @@ id = "3BTgij66tMntZhx8PJVSw"
 uri = "file://artifacts/mobile/assets/images/sectional_door.png"
 type = "image"
 title = "sectional door product"
+
+[[outputs]]
+id = "_E8x6IqPjiptBdzuRs9zo"
+uri = "file://README.md"
+type = "text"
+title = "InSite README — Arabic & English"
